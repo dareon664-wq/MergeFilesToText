@@ -6,7 +6,7 @@ import subprocess
 import time
 import tempfile
 import threading
-from output_formats import FORMATS, emit_document
+from output_formats import FORMATS, emit_document, decode_source
 from PySide6.QtCore import QSettings
 from pathlib import Path
 
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QComboBox,
+    QMenu,
     QStackedWidget,
     QMessageBox,
     QFileIconProvider,
@@ -178,7 +179,7 @@ class MergeWorker(QThread):
             def check():
                 if self.isInterruptionRequested():
                     raise InterruptedError()
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="replace", newline="",
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="strict", newline="",
                     buffering=262144, dir=self.merged_path.parent, prefix=".merge-", suffix=".tmp", delete=False) as out:
                 temp = Path(out.name)
                 def write(chunk):
@@ -189,14 +190,18 @@ class MergeWorker(QThread):
                     publish()
                 def read(i):
                     parts = []
-                    with self.selected_files[i].open("r", encoding="utf-8", errors="replace", newline="") as source:
+                    path = self.selected_files[i]
+                    with path.open("rb") as source:
                         while True:
                             check()
                             chunk = source.read(65536)
                             if not chunk:
                                 break
                             parts.append(chunk)
-                    return "".join(parts)
+                    try:
+                        return decode_source(b"".join(parts))
+                    except UnicodeError as exc:
+                        raise ValueError(f"Unsupported or invalid text encoding: {path}. Convert to UTF-8 or Unicode with BOM, or exclude this file.") from exc
                 def completed(path):
                     nonlocal idx, rel_path
                     idx += 1
@@ -306,6 +311,23 @@ class TreeArrowDelegate(QStyledItemDelegate):
 
 
 STYLESHEET = """
+QPushButton#FormatPicker {
+    background: #0e1218; color: #e6edf7; border: 1px solid #2c3545;
+    border-radius: 8px; padding: 5px 9px; text-align: left;
+}
+QPushButton#FormatPicker:hover, QPushButton#FormatPicker:focus {
+    border: 1px solid #3b82f6;
+}
+QPushButton#FormatPicker::menu-indicator { image: none; width: 0px; }
+QPushButton#FormatPicker:disabled { color: #647084; border-color: #1e2430; }
+QMenu#FormatPopup {
+    background: #151a23; color: #e6edf7; border: 1px solid #2c3545;
+    border-radius: 7px; padding: 4px;
+}
+QMenu#FormatPopup::item { padding: 7px 16px 7px 24px; border-radius: 4px; }
+QMenu#FormatPopup::item:selected { background: #1c273b; color: #7dd3fc; }
+QMenu#FormatPopup::item:checked { color: #7dd3fc; background: #1c273b; }
+
 QMainWindow {
     background-color: #0d1015;
 }
@@ -533,6 +555,42 @@ QProgressBar::chunk {
 """
 
 
+class FormatPicker(QPushButton):
+    currentTextChanged = Signal(str)
+
+    def __init__(self, value=".txt", parent=None):
+        super().__init__(parent)
+        self._value = value
+        self.setObjectName("FormatPicker")
+        self.setFixedWidth(86)
+        self.setAccessibleName("Output file format")
+        self.popup = QMenu(self)
+        self.popup.setObjectName("FormatPopup")
+        self.setMenu(self.popup)
+        self.actions_by_format = {}
+        for fmt in FORMATS:
+            ext = "." + fmt
+            action = self.popup.addAction(ext)
+            action.setCheckable(True)
+            action.triggered.connect(lambda checked=False, ext=ext: self.setCurrentText(ext))
+            self.actions_by_format[ext] = action
+        self.setCurrentText(value)
+
+    def currentText(self):
+        return self._value
+
+    def setCurrentText(self, value):
+        if value not in self.actions_by_format:
+            value = ".txt"
+        changed = self._value != value
+        self._value = value
+        self.setText(value + "   ▾")
+        for ext, action in self.actions_by_format.items():
+            action.setChecked(ext == value)
+        if changed:
+            self.currentTextChanged.emit(value)
+
+
 class CustomMergeWindow(QMainWindow):
     def __init__(self, root_dir: Path):
         super().__init__()
@@ -680,13 +738,13 @@ class CustomMergeWindow(QMainWindow):
         self.output_name_input.setObjectName("OutputNameInput")
         self.output_name_input.setPlaceholderText("Merged file name...")
         self.output_name_input.setMinimumWidth(190)
-        self.output_name_input.setMaximumWidth(250)
+        self.output_name_input.setMaximumWidth(320)
+        self.output_name_input.setTextMargins(3, 0, 3, 0)
         self.output_name_input.textChanged.connect(lambda _: self._refresh_summary())
         footer.addWidget(self.output_name_input)
-        self.format_box = QComboBox()
-        self.format_box.addItems(["." + f for f in FORMATS])
-        saved = QSettings("MergeFilesToText", "Preferences").value("format", "md")
-        self.format_box.setCurrentText("." + saved if saved in FORMATS else ".md")
+        saved = QSettings("MergeFilesToText", "Preferences").value("format_v104", "txt")
+        self.format_box = FormatPicker("." + saved if saved in FORMATS else ".txt")
+        self.format_box.setFixedHeight(self.output_name_input.sizeHint().height())
         self.format_box.currentTextChanged.connect(self._format_changed)
         footer.addWidget(self.format_box)
         self.btn_back = QPushButton("Back")
@@ -768,7 +826,7 @@ class CustomMergeWindow(QMainWindow):
         self.summary_lbl.setText("LIVE MERGE OUTPUT")
 
     def _format_changed(self, value):
-        QSettings("MergeFilesToText", "Preferences").setValue("format", value[1:])
+        QSettings("MergeFilesToText", "Preferences").setValue("format_v104", value[1:])
         self._refresh_summary()
 
     def _back(self):
@@ -1064,7 +1122,7 @@ def show_settings(self):
     dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(20, 20, 20, 20)
-    layout.addWidget(QLabel("SETTINGS  •  Version 1.0.3"))
+    layout.addWidget(QLabel("SETTINGS  •  Version 1.0.4"))
     installed = Path(sys.executable).parent
     uninstaller = installed / "unins000.exe"
     layout.addWidget(QLabel("Installation: " + str(installed)))
@@ -1102,7 +1160,7 @@ def show_settings(self):
 class WelcomeWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Merge Files to Text — 1.0.3")
+        self.setWindowTitle("Merge Files to Text — 1.0.4")
         self.setStyleSheet(STYLESHEET + "QWidget { background: #11151c; color: #e6edf7; }")
         self.setAcceptDrops(True)
         self.resize(680, 420)
