@@ -29,7 +29,7 @@ Merge Files to Text lets you select exactly what you need and combine it into on
 
 1. **[Download MergeFilesToText-Setup.exe](https://github.com/dareon664-wq/MergeFilesToText/releases/latest/download/MergeFilesToText-Setup.exe)** from GitHub Releases.
 2. Open the installer and choose your installation directory.
-3. Click **Install**, then **Finish**.
+3. Follow the standard Windows setup wizard, click **Install**, then **Finish**.
 
 Both Windows Explorer context menu entries are registered automatically.
 
@@ -63,7 +63,7 @@ The application scans your folder and displays supported files in an expandable 
 
 ### 03 — Name it and merge
 
-Enter your preferred output filename and click **Merge**. Watch the live output preview and progress indicator as your document is created. The default output is `MERGED_FolderName.txt` in the selected folder.
+Enter your preferred output filename and click **Merge**. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
 
 Your new text document can now be attached to an AI conversation, shared with another developer, or saved for reference.
 
@@ -156,15 +156,13 @@ On Windows, install Python 3.12 and Inno Setup 6. From the repository root:
 python -m pip install PySide6==6.8.3 pyinstaller==6.12.0
 python -m PyInstaller --noconfirm --clean --windowed --name MergeFilesToText merge_files_ui.py
 & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss
-python -m PyInstaller --noconfirm --clean --onefile --windowed --name MergeFilesToText-Setup --distpath release --add-data "release/install-engine.exe:." setup_ui.py
 ```
 
-Distribute only `release/MergeFilesToText-Setup.exe`. The internal installation engine is embedded in that file.
+Distribute only `release/MergeFilesToText-Setup.exe`. The standard Inno Setup wizard is the installer; no separate custom UI is bundled.
 
 | File | Purpose |
 | :--- | :--- |
 | [merge_files_ui.py](merge_files_ui.py) | Main application and merge logic |
-| [setup_ui.py](setup_ui.py) | Custom installer interface |
 | [installer.iss](installer.iss) | Installation and uninstallation engine |
 | [Windows workflow](.github/workflows/windows.yml) | Automated Windows builds and releases |
 
