@@ -872,7 +872,7 @@ class CustomMergeWindow(QMainWindow):
         dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.0"))
+        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.1"))
         installed = Path(sys.executable).parent
         uninstaller = installed / "unins000.exe"
         layout.addWidget(QLabel("Installation: " + str(installed)))
@@ -893,7 +893,7 @@ class CustomMergeWindow(QMainWindow):
                 return
             if getattr(sys, "frozen", False) and uninstaller.is_file():
                 try:
-                    subprocess.Popen([str(uninstaller)], cwd=str(installed))
+                    subprocess.Popen([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], cwd=str(installed.parent))
                 except OSError as exc:
                     QMessageBox.critical(dialog, "Uninstall failed", str(exc))
                     return
