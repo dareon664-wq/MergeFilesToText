@@ -6,6 +6,8 @@ import subprocess
 import time
 import tempfile
 import threading
+from output_formats import FORMATS, emit_document
+from PySide6.QtCore import QSettings
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal, QPoint, QPointF, QFileInfo, QSize, QRect, QTimer
@@ -14,6 +16,9 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QDialog,
+    QFileDialog,
+    QComboBox,
+    QStackedWidget,
     QMessageBox,
     QFileIconProvider,
     QHBoxLayout,
@@ -42,7 +47,7 @@ EXTENSIONS = {
 }
 MAX_FILE_BYTES = 2 * 1024 * 1024
 EXCLUDED_DIRS_RE = re.compile(
-    r"[\\/](bin|obj|\.git|\.vs|node_modules|packages|dist|build|TestResults|\.venv|venv)[\\/]",
+    r"[\\/](bin|obj|\.git|\.vs|node_modules|dist|build|TestResults|\.venv|venv)[\\/]",
     re.IGNORECASE,
 )
 
@@ -105,7 +110,7 @@ def scan_files(root_dir: Path) -> list[Path]:
             if not EXCLUDED_DIRS_RE.search(os.path.join(dirpath, d) + os.sep)
         ]
         for fn in filenames:
-            if fn.startswith("MERGED_") and fn.lower().endswith(".txt"):
+            if fn.upper().startswith("MERGED_") and Path(fn).suffix.lower() in {".txt", ".md", ".xml", ".json"}:
                 continue
             full_path = Path(dirpath) / fn
             if full_path.suffix.lower() not in EXTENSIONS:
@@ -173,34 +178,31 @@ class MergeWorker(QThread):
             def check():
                 if self.isInterruptionRequested():
                     raise InterruptedError()
-            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="replace",
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="replace", newline="",
                     buffering=262144, dir=self.merged_path.parent, prefix=".merge-", suffix=".tmp", delete=False) as out:
                 temp = Path(out.name)
                 def write(chunk):
                     nonlocal preview, size
                     out.write(chunk)
-                    size += len(chunk.replace("\n", os.linesep).encode("utf-8", errors="replace"))
+                    size += len(chunk.encode("utf-8", errors="replace"))
                     preview = (preview + chunk[-32768:])[-32768:]
                     publish()
-                write(f"{sep}\nFILES\n{sep}\n")
-                for rel in rel_list:
-                    check()
-                    write(rel + "\n")
-                write("\n")
-                for file_path, rel_path in zip(self.selected_files, rel_list):
-                    check()
-                    rel_dir = rel_path.rsplit("/", 1)[0] if "/" in rel_path else "."
-                    write(f"{sep}\nDIRECTORY: {rel_dir}\nFILE:      {rel_path}\n{sep}\n")
-                    with file_path.open("r", encoding="utf-8", errors="replace") as source:
+                def read(i):
+                    parts = []
+                    with self.selected_files[i].open("r", encoding="utf-8", errors="replace", newline="") as source:
                         while True:
                             check()
                             chunk = source.read(65536)
                             if not chunk:
                                 break
-                            write(chunk)
-                    write("\n\n")
+                            parts.append(chunk)
+                    return "".join(parts)
+                def completed(path):
+                    nonlocal idx, rel_path
                     idx += 1
+                    rel_path = path
                     publish()
+                emit_document(self.merged_path.suffix[1:].lower(), self.root_dir.name, rel_list, read, write, check, completed)
             check()
             # Windows rename fails if the destination already exists.
             temp.rename(self.merged_path)
@@ -536,7 +538,7 @@ class CustomMergeWindow(QMainWindow):
         super().__init__()
         self.root_dir = root_dir
         folder_label = root_dir.name if root_dir.name else "FILES"
-        self.default_filename = f"MERGED_{folder_label}.txt"
+        self.default_filename = f"MERGED_{folder_label}"
         self._drag_pos: QPoint | None = None
         self._syncing = False
         self._file_items: list[tuple[QTreeWidgetItem, Path]] = []
@@ -643,7 +645,9 @@ class CustomMergeWindow(QMainWindow):
         self.tree.setUniformRowHeights(True)
         self.tree.setItemDelegate(TreeArrowDelegate(self.tree, self.tree))
         self.tree.itemChanged.connect(self._on_item_changed)
-        body.addWidget(self.tree, stretch=1)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.tree)
+        body.addWidget(self.stack, stretch=1)
 
         self.status_lbl = QLabel("Uncheck any files or folders to exclude, then click Merge.")
         self.status_lbl.setObjectName("StatusText")
@@ -679,6 +683,22 @@ class CustomMergeWindow(QMainWindow):
         self.output_name_input.setMaximumWidth(250)
         self.output_name_input.textChanged.connect(lambda _: self._refresh_summary())
         footer.addWidget(self.output_name_input)
+        self.format_box = QComboBox()
+        self.format_box.addItems(["." + f for f in FORMATS])
+        saved = QSettings("MergeFilesToText", "Preferences").value("format", "md")
+        self.format_box.setCurrentText("." + saved if saved in FORMATS else ".md")
+        self.format_box.currentTextChanged.connect(self._format_changed)
+        footer.addWidget(self.format_box)
+        self.btn_back = QPushButton("Back")
+        self.btn_back.setProperty("class", "PillBtn")
+        self.btn_back.clicked.connect(self._back)
+        self.btn_back.hide()
+        footer.addWidget(self.btn_back)
+        self.btn_output = QPushButton("Open Output Folder")
+        self.btn_output.setProperty("class", "PillBtn")
+        self.btn_output.clicked.connect(lambda: os.startfile(str(self._last_output.parent)))
+        self.btn_output.hide()
+        footer.addWidget(self.btn_output)
 
         self.btn_merge = QPushButton("Merge")
         self.btn_merge.setObjectName("PrimaryBtn")
@@ -696,8 +716,8 @@ class CustomMergeWindow(QMainWindow):
         self.side_panel = QFrame(outer)
         self.side_panel.setObjectName("SidePanel")
         self.side_panel.setMinimumWidth(340)
-        self.side_panel.hide()
-        outer_layout.addWidget(self.side_panel, stretch=2)
+        self.stack.addWidget(self.side_panel)
+        self.stack.setCurrentWidget(self.tree)
 
         side_layout = QVBoxLayout(self.side_panel)
         side_layout.setContentsMargins(0, 0, 0, 14)
@@ -736,31 +756,37 @@ class CustomMergeWindow(QMainWindow):
         self.live_preview.setFont(font)
         self.side_zoom_lbl.setText("Live tail · full output on disk")
 
-    def _auto_zoom_preview(self):
-        doc = self.live_preview.document()
-        viewport_h = max(120, self.live_preview.viewport().height() - 16)
-        target_pt = 10
-
-        for candidate_pt in range(10, 5, -1):
-            test_font = QFont("Cascadia Mono", candidate_pt)
-            doc.setDefaultFont(test_font)
-            doc.setTextWidth(max(100, self.live_preview.viewport().width() - 16))
-            if doc.size().height() <= viewport_h:
-                target_pt = candidate_pt
-                break
-            target_pt = candidate_pt
-
-        doc.setDefaultFont(QFont("Cascadia Mono", target_pt))
-        self._apply_preview_font(target_pt)
-
     def _show_side_panel(self):
-        if not self._side_open:
-            self._side_open = True
-            self.resize(self.width() + 380, self.height())
-            self.side_panel.show()
+        self.stack.setCurrentWidget(self.side_panel)
+        self.btn_select_all.hide()
+        self.btn_clear_all.hide()
+        self.btn_merge.hide()
+        self.format_box.hide()
+        self.output_name_input.hide()
+        self.btn_back.hide()
+        self.btn_output.hide()
+        self.summary_lbl.setText("LIVE MERGE OUTPUT")
+
+    def _format_changed(self, value):
+        QSettings("MergeFilesToText", "Preferences").setValue("format", value[1:])
+        self._refresh_summary()
+
+    def _back(self):
+        self.stack.setCurrentWidget(self.tree)
+        self.btn_select_all.show()
+        self.btn_clear_all.show()
+        self.btn_merge.show()
+        self.format_box.show()
+        self.output_name_input.show()
+        self.btn_back.hide()
+        self.btn_output.hide()
+        self.progress.setValue(0)
+        self.status_lbl.setText("Select the files you want to merge.")
+        self._refresh_summary()
 
     def _set_controls_enabled(self, enabled: bool):
         self.tree.setEnabled(enabled)
+        self.format_box.setEnabled(enabled)
         self.output_name_input.setEnabled(enabled)
         self.btn_select_all.setEnabled(enabled)
         self.btn_clear_all.setEnabled(enabled)
@@ -778,8 +804,11 @@ class CustomMergeWindow(QMainWindow):
         candidate = Path(raw)
         if not candidate.is_absolute():
             candidate = self.root_dir / candidate
-        if candidate.suffix == "":
-            candidate = candidate.with_suffix(".txt")
+        ext = self.format_box.currentText()
+        if candidate.suffix.lower() in {"." + f for f in FORMATS}:
+            candidate = candidate.with_suffix(ext)
+        else:
+            candidate = candidate.with_name(candidate.name + ext)
         return candidate
 
     def _on_top_press(self, event):
@@ -857,6 +886,7 @@ class CustomMergeWindow(QMainWindow):
             file_item.setFont(1, meta_font)
             file_item.setForeground(1, QColor("#6b778d"))
             file_item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            file_item.setData(0, Qt.UserRole + 1, kb * 1024)
             self._file_items.append((file_item, file_path))
 
         header = self.tree.header()
@@ -933,7 +963,7 @@ class CustomMergeWindow(QMainWindow):
         total = len(self._file_items)
         out_name = self._resolve_output_path().name
         self.summary_lbl.setText(
-            f"{selected} of {total} file(s) selected  •  {out_name}"
+            f"{selected} of {total} selected • ~{sum(item.data(0, Qt.UserRole + 1) or 0 for item, _ in self._file_items if item.checkState(0) == Qt.Checked) // 4:,} tokens • {out_name}"
         )
         self.btn_merge.setEnabled(selected > 0)
 
@@ -943,7 +973,7 @@ class CustomMergeWindow(QMainWindow):
         dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.2"))
+        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.3"))
         installed = Path(sys.executable).parent
         uninstaller = installed / "unins000.exe"
         layout.addWidget(QLabel("Installation: " + str(installed)))
@@ -1048,9 +1078,13 @@ class CustomMergeWindow(QMainWindow):
         self._preview_timer.stop()
         self.btn_close.setText("Close")
         self._set_controls_enabled(True)
+        self.btn_back.show()
+        self.summary_lbl.setText("MERGE OUTPUT")
 
     def _on_finished(self, count, out_file):
         self._poll_preview()
+        self._last_output = Path(out_file)
+        self.btn_output.show()
         self.progress.setValue(self.progress.maximum())
         self.status_lbl.setText(f"Done — merged {count} file(s) into {out_file}")
 
