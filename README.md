@@ -4,14 +4,16 @@
 
 <img src="docs/usage.svg" alt="Three illustrated steps: right-click a folder, choose your files, create your document" width="960">
 
+<sub>Illustrated walkthrough · Local processing · Four output formats</sub>
+
 <br>
 
-[![Download for Windows](https://img.shields.io/badge/DOWNLOAD%20FOR%20WINDOWS-2563EB?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/dareon664-wq/MergeFilesToText/releases/latest/download/MergeFilesToText-Setup.exe)
+[![Download for Windows](https://img.shields.io/badge/DOWNLOAD%20FOR%20WINDOWS-ED793B?style=for-the-badge&logo=windows&logoColor=24241f)](https://github.com/dareon664-wq/MergeFilesToText/releases/latest/download/MergeFilesToText-Setup.exe)
 
-[![Latest release](https://img.shields.io/github/v/release/dareon664-wq/MergeFilesToText?style=flat-square&color=2563eb)](https://github.com/dareon664-wq/MergeFilesToText/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/dareon664-wq/MergeFilesToText?style=flat-square&color=ed793b)](https://github.com/dareon664-wq/MergeFilesToText/releases/latest)
 [![Windows build](https://github.com/dareon664-wq/MergeFilesToText/actions/workflows/windows.yml/badge.svg)](https://github.com/dareon664-wq/MergeFilesToText/actions/workflows/windows.yml)
-![Offline](https://img.shields.io/badge/Processing-Local-0e7490?style=flat-square)
-![Python included](https://img.shields.io/badge/Python-Included-334155?style=flat-square)
+![Offline](https://img.shields.io/badge/Processing-Local-87976b?style=flat-square)
+![Python included](https://img.shields.io/badge/Python-Included-535647?style=flat-square)
 
 **Turn an entire project into a single, structured text file — directly from Windows Explorer.**
 
