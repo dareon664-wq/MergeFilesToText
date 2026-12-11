@@ -31,7 +31,7 @@ Merge Files to Text lets you select exactly what you need and combine it into on
 2. Open the installer and choose your installation directory.
 3. Follow the standard Windows setup wizard, click **Install**, then **Finish**.
 
-Both Windows Explorer context menu entries are registered automatically.
+Both Windows Explorer context menu entries are registered automatically. A fresh installation opens the welcome window; you can also open it from the Start menu to browse, paste or drop a folder.
 
 | Requirement | Details |
 | :--- | :--- |
@@ -63,9 +63,20 @@ The application scans your folder and displays supported files in an expandable 
 
 ### 03 — Name it and merge
 
-Enter your preferred output filename and click **Merge**. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
+Enter your preferred output filename, select Markdown, TXT, XML or JSON, and click **Merge**. Markdown is the default. The directory tree switches to the full-width preview without resizing the window. Use Back after completion to restore your selections. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
 
 Your new text document can now be attached to an AI conversation, shared with another developer, or saved for reference.
+
+## Output formats
+
+| Format | Structure |
+| --- | --- |
+| Markdown (default) | File headings and language-specific fenced code |
+| TXT | Plain text with explicit file separators |
+| XML | Escaped file elements with relative paths |
+| JSON | Project metadata and file objects |
+
+All formats use a selected-path index and preserve decoded source text. Token counts are approximate, calculated locally from file sizes, not a model-specific tokenizer.
 
 ## Features
 
@@ -128,9 +139,9 @@ def greet():
 | Scripts | PowerShell, shell, batch |
 | Documents and project files | TXT, Markdown, CSV, solution and project files |
 
-Automatically excluded directories include `.git`, `.vs`, `node_modules`, `packages`, `dist`, `build`, `bin`, `obj`, `TestResults`, `.venv` and `venv`.
+Automatically excluded directories include `.git`, `.vs`, `node_modules`, `dist`, `build`, `bin`, `obj`, `TestResults`, `.venv` and `venv`.
 
-Files larger than 2 MiB and generated `MERGED_*.txt` documents are skipped. Note that a source directory named `packages` is also excluded.
+Files larger than 2 MiB and generated `MERGED_*` documents in supported output formats are skipped. Source directories named `packages` are no longer excluded automatically.
 
 </details>
 
@@ -139,7 +150,7 @@ Files larger than 2 MiB and generated `MERGED_*.txt` documents are skipped. Note
 
 ## Uninstall
 
-Open Merge Files to Text, click the **⚙ Settings** button in the bottom-left corner and choose **Complete Uninstall**. Confirm the removal. You can also uninstall from Windows Settings → Apps.
+Open Merge Files to Text, click the **⚙ Settings** button in the bottom-left corner and choose **Complete Uninstall**. Confirm the removal. You can also uninstall from Windows Settings → Apps, the Start menu uninstall shortcut, or by running the downloaded setup EXE again.
 
 The uninstaller removes the installed application, bundled dependencies, both context menu entries and its installed-app registration. Close other instances before uninstalling.
 
