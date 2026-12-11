@@ -1,6 +1,8 @@
 <div align="center">
 
-<img src="docs/banner.svg" alt="Merge Files to Text — Many files. One organized document." width="960">
+<h1>Merge Files to Text</h1>
+
+<img src="docs/usage.svg" alt="Three illustrated steps: right-click a folder, choose your files, create your document" width="960">
 
 <br>
 
@@ -45,10 +47,6 @@ Both Windows Explorer context menu entries are registered automatically. A fresh
 > The installer is unsigned and may trigger Windows SmartScreen. Download only from this repository's official Releases page.
 
 ## How to use
-
-<img src="docs/usage.svg" alt="Three illustrated steps: open from Explorer, select files, create a merged document" width="960">
-
-*Illustrated walkthrough, not screenshots.*
 
 ### 01 — Open from File Explorer
 
