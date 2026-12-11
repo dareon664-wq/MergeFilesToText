@@ -61,7 +61,7 @@ The application scans your folder and displays supported files in an expandable 
 
 ### 03 — Name it and merge
 
-Enter your preferred output filename, select Markdown, TXT, XML or JSON, and click **Merge**. Markdown is the default. The directory tree switches to the full-width preview without resizing the window. Use Back after completion to restore your selections. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
+Enter your preferred output filename, select Markdown, TXT, XML or JSON, and click **Merge**. Plain text (TXT) is the default. The directory tree switches to the full-width preview without resizing the window. Use Back after completion to restore your selections. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
 
 Your new text document can now be attached to an AI conversation, shared with another developer, or saved for reference.
 
@@ -69,12 +69,12 @@ Your new text document can now be attached to an AI conversation, shared with an
 
 | Format | Structure |
 | --- | --- |
-| Markdown (default) | File headings and language-specific fenced code |
-| TXT | Plain text with explicit file separators |
+| Markdown | File headings and language-specific fenced code |
+| TXT (default) | Original-style directory and file separators |
 | XML | Escaped file elements with relative paths |
 | JSON | Project metadata and file objects |
 
-All formats use a selected-path index and preserve decoded source text. Token counts are approximate, calculated locally from file sizes, not a model-specific tokenizer.
+All formats use a selected-path index and preserve decoded source text, including indentation and line endings. UTF-8 and BOM-marked UTF-16/UTF-32 are supported; invalid encodings are reported instead of silently replacing characters. XML rejects characters that XML 1.0 cannot represent; choose TXT or JSON for those files. Token counts are approximate, calculated locally from file sizes, not a model-specific tokenizer.
 
 ## Features
 
