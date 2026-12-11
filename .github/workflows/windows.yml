@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -16,7 +19,7 @@ jobs:
       - name: Package application
         run: |
           python -m pip install PySide6==6.8.3 pyinstaller==6.12.0
-          python -m py_compile merge_files_ui.py
+          python -m py_compile merge_files_ui.py setup_ui.py
           python -m PyInstaller --noconfirm --clean --windowed --name MergeFilesToText merge_files_ui.py
       - name: Build installer
         shell: pwsh
@@ -24,6 +27,9 @@ jobs:
           choco install innosetup --yes --no-progress
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package custom installer
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name MergeFilesToText-Setup --distpath release --add-data "release/install-engine.exe:." setup_ui.py
       - uses: actions/upload-artifact@v4
         with:
           name: MergeFilesToText-Setup
@@ -34,10 +40,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v1.0.0"
+          $tag = "v1.0.1"
           gh release view $tag --repo $env:GITHUB_REPOSITORY
           if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --target $env:GITHUB_SHA --title "Merge Files to Text 1.0.0" --notes "Standalone Windows installer."
+            gh release create $tag release/MergeFilesToText-Setup.exe --target $env:GITHUB_SHA --title "Merge Files to Text 1.0.1" --notes "Custom single-page Windows installer; both Explorer menus included."
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           gh release upload $tag release/MergeFilesToText-Setup.exe --clobber
