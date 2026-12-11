@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QComboBox,
     QMenu,
+    QButtonGroup,
     QStackedWidget,
     QMessageBox,
     QFileIconProvider,
@@ -260,7 +261,7 @@ class TreeArrowDelegate(QStyledItemDelegate):
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setPen(QPen(
-                QColor("#ffffff"),
+                QColor("#f2ecdb"),
                 2.0,
                 Qt.PenStyle.SolidLine,
                 Qt.PenCapStyle.RoundCap,
@@ -302,7 +303,7 @@ class TreeArrowDelegate(QStyledItemDelegate):
                     QPointF(cx - 2.5, cy + 4.5),
                 ])
 
-            color = QColor("#38bdf8") if item.checkState(0) == Qt.Checked else QColor("#56708c")
+            color = QColor("#d2ab60") if item.checkState(0) == Qt.Checked else QColor("#77776a")
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(color)
             painter.drawPolygon(poly)
@@ -311,179 +312,189 @@ class TreeArrowDelegate(QStyledItemDelegate):
 
 
 STYLESHEET = """
+QFrame#Instrument { background: #101510; border: 2px solid #535647; border-radius: 4px; }
+QFrame#ControlPanel { background: #36372f; border: 1px solid #656457; border-radius: 4px; }
+QLabel#InstrumentLabel { color: #87976b; font-family: "Consolas"; font-size: 11px; }
+QLabel#InstrumentValue { color: #c6e38c; font-family: "Consolas"; font-size: 22px; font-weight: bold; }
+QLabel#InstrumentPath { color: #d4e7a7; font-family: "Consolas"; font-size: 13px; }
+QPushButton#FormatKey { background: #25271f; color: #b9b6a6; border: 1px solid #656457; border-radius: 3px; padding: 6px; font-weight: bold; }
+QPushButton#FormatKey:checked { background: #d6d0b9; color: #24241f; }
+QPushButton#FormatKey:hover { border-color: #ed793b; }
+QPushButton#FormatKey:disabled { color: #858678; }
+
 QPushButton#FormatPicker {
-    background: #0e1218; color: #e6edf7; border: 1px solid #2c3545;
-    border-radius: 8px; padding: 5px 9px; text-align: left;
+    background: #191b16; color: #e1dfce; border: 1px solid #656457;
+    border-radius: 3px; padding: 5px 9px; text-align: left;
 }
 QPushButton#FormatPicker:hover, QPushButton#FormatPicker:focus {
-    border: 1px solid #3b82f6;
+    border: 1px solid #ed793b;
 }
 QPushButton#FormatPicker::menu-indicator { image: none; width: 0px; }
-QPushButton#FormatPicker:disabled { color: #647084; border-color: #1e2430; }
+QPushButton#FormatPicker:disabled { color: #858678; border-color: #484b3e; }
 QMenu#FormatPopup {
-    background: #151a23; color: #e6edf7; border: 1px solid #2c3545;
-    border-radius: 7px; padding: 4px;
+    background: #36372f; color: #e1dfce; border: 1px solid #656457;
+    border-radius: 3px; padding: 4px;
 }
 QMenu#FormatPopup::item { padding: 7px 16px 7px 24px; border-radius: 4px; }
-QMenu#FormatPopup::item:selected { background: #1c273b; color: #7dd3fc; }
-QMenu#FormatPopup::item:checked { color: #7dd3fc; background: #1c273b; }
+QMenu#FormatPopup::item:selected { background: #34372d; color: #d2ab60; }
+QMenu#FormatPopup::item:checked { color: #d2ab60; background: #34372d; }
 
 QMainWindow {
-    background-color: #0d1015;
+    background-color: #24241f;
 }
 QFrame#AppShell, QFrame#SidePanel {
-    background-color: #11151c;
-    border: 1px solid #232a36;
-    border-radius: 14px;
+    background-color: #24241f;
+    border: 1px solid #656457;
+    border-radius: 4px;
 }
 QFrame#TopBar, QFrame#SideTopBar {
-    background-color: #151a23;
+    background-color: #36372f;
     border-top-left-radius: 14px;
     border-top-right-radius: 14px;
-    border-bottom: 1px solid #202733;
+    border-bottom: 1px solid #585a4c;
 }
 QLabel#TitleText {
-    color: #f3f6fa;
+    color: #e6e1cf;
     font-size: 14px;
     font-weight: 700;
 }
 QLabel#SideTitleText {
-    color: #93c5fd;
+    color: #a7b975;
     font-size: 12px;
     font-weight: 700;
     letter-spacing: 0.4px;
 }
 QLabel#SideMetaText {
-    color: #7d899c;
+    color: #a4a295;
     font-size: 11px;
 }
 QLabel#SubPathText {
-    color: #7d899c;
+    color: #a4a295;
     font-size: 11.5px;
 }
 QLabel#SummaryText {
-    color: #b8c2d1;
+    color: #c5c2b1;
     font-size: 12px;
 }
 QLabel#StatusText {
-    color: #e6ecf5;
+    color: #e6e1cf;
     font-size: 12px;
     font-weight: 600;
 }
 QLabel#FieldLabel {
-    color: #9aa7ba;
+    color: #b9b6a6;
     font-size: 12px;
     font-weight: 600;
 }
 QLineEdit#OutputNameInput {
-    background-color: #0e1218;
-    color: #f1f5f9;
-    border: 1px solid #2c3545;
-    border-radius: 8px;
+    background-color: #191b16;
+    color: #e6e1cf;
+    border: 1px solid #656457;
+    border-radius: 3px;
     padding: 8px 11px;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 12px;
 }
 QLineEdit#OutputNameInput:focus {
-    border-color: #3b82f6;
+    border-color: #ed793b;
 }
 QLineEdit#OutputNameInput:disabled {
-    color: #647084;
-    border-color: #1e2430;
+    color: #858678;
+    border-color: #484b3e;
 }
 QPlainTextEdit#LivePreviewBox {
-    background-color: #0b0e14;
-    color: #cbd5e1;
-    border: 1px solid #1e2634;
-    border-radius: 10px;
+    background-color: #101510;
+    color: #c6d9a0;
+    border: 1px solid #535647;
+    border-radius: 4px;
     padding: 10px;
     font-family: "Cascadia Mono", "Consolas", monospace;
 }
 QPushButton#WinBtn {
-    background-color: #1b212d;
-    color: #b2becf;
-    border: 1px solid #283142;
-    border-radius: 7px;
+    background-color: #36372f;
+    color: #c5c2b1;
+    border: 1px solid #656457;
+    border-radius: 3px;
     font-size: 12.5px;
     font-weight: 700;
 }
 QPushButton#WinBtn:hover {
-    background-color: #273041;
-    color: #ffffff;
-    border-color: #3a475e;
+    background-color: #484b3e;
+    color: #f2ecdb;
+    border-color: #77776a;
 }
 QPushButton#CloseWinBtn {
-    background-color: #24161b;
-    color: #f3a4ad;
-    border: 1px solid #47252f;
-    border-radius: 7px;
+    background-color: #3c2922;
+    color: #ed793b;
+    border: 1px solid #76513e;
+    border-radius: 3px;
     font-size: 12.5px;
     font-weight: 700;
 }
 QPushButton#CloseWinBtn:hover {
-    background-color: #dc2626;
-    color: #ffffff;
-    border-color: #ef4444;
+    background-color: #a84527;
+    color: #f2ecdb;
+    border-color: #ed793b;
 }
 QPushButton#CloseWinBtn:pressed {
-    background-color: #991b1b;
-    color: #ffffff;
+    background-color: #78351f;
+    color: #f2ecdb;
 }
 QPushButton.PillBtn {
-    background-color: #1a202c;
-    color: #e2e8f0;
-    border: 1px solid #2c3545;
-    border-radius: 8px;
+    background-color: #36372f;
+    color: #e6e1cf;
+    border: 1px solid #656457;
+    border-radius: 3px;
     padding: 6px 12px;
     font-size: 12px;
     font-weight: 600;
 }
 QPushButton.PillBtn:hover {
-    background-color: #232b3b;
-    border-color: #3f4b61;
+    background-color: #484b3e;
+    border-color: #77776a;
 }
 QPushButton.PillBtn:disabled {
-    color: #5c6678;
-    border-color: #1f2530;
+    color: #858678;
+    border-color: #393d30;
 }
 QPushButton#PrimaryBtn {
-    background-color: #2563eb;
-    color: #ffffff;
+    background-color: #ed793b;
+    color: #24241f;
     border: none;
-    border-radius: 8px;
+    border-radius: 3px;
     padding: 9px 18px;
     font-size: 12.5px;
     font-weight: 700;
 }
 QPushButton#PrimaryBtn:hover {
-    background-color: #3b82f6;
+    background-color: #ed793b;
 }
 QPushButton#PrimaryBtn:disabled {
-    background-color: #1b2c4d;
-    color: #6f84ad;
+    background-color: #393d30;
+    color: #858678;
 }
 QPushButton#DangerBtn {
-    background-color: #241418;
-    color: #fca5a5;
-    border: 1px solid #57232b;
-    border-radius: 8px;
+    background-color: #3c2922;
+    color: #fba875;
+    border: 1px solid #76513e;
+    border-radius: 3px;
     padding: 9px 14px;
     font-size: 12px;
     font-weight: 600;
 }
 QPushButton#DangerBtn:hover {
-    background-color: #361920;
-    border-color: #7f2d38;
+    background-color: #51382a;
+    border-color: #a86c49;
 }
 QPushButton#DangerBtn:disabled {
-    color: #6e474d;
-    border-color: #2b1a1e;
+    color: #977361;
+    border-color: #484b3e;
 }
 QTreeWidget {
-    background-color: #0e1218;
-    color: #dce3ee;
-    border: 1px solid #212834;
-    border-radius: 10px;
+    background-color: #191b16;
+    color: #e1dfce;
+    border: 1px solid #484b3e;
+    border-radius: 4px;
     padding: 8px 10px;
     font-family: "Cascadia Mono", "Consolas", monospace;
     font-size: 12.5px;
@@ -498,41 +509,41 @@ QTreeWidget::item {
     border-radius: 6px;
 }
 QTreeWidget::item:hover {
-    background-color: #161c26;
+    background-color: #20221c;
 }
 QTreeWidget::item:selected {
-    background-color: #1c273b;
-    color: #ffffff;
+    background-color: #34372d;
+    color: #f2ecdb;
 }
 QTreeWidget::indicator {
     width: 15px;
     height: 15px;
     border-radius: 4px;
-    border: 1px solid #3c475c;
-    background-color: #141922;
+    border: 1px solid #535647;
+    background-color: #2b2d25;
 }
 QTreeWidget::indicator:checked {
-    background-color: #2563eb;
-    border: 1px solid #3b82f6;
+    background-color: #ed793b;
+    border: 1px solid #ed793b;
 }
 QScrollBar:vertical {
-    background-color: #0b0e14;
+    background-color: #101510;
     width: 16px;
     margin: 4px 3px 4px 3px;
-    border: 1px solid #1f2736;
-    border-radius: 7px;
+    border: 1px solid #484b3e;
+    border-radius: 3px;
 }
 QScrollBar::handle:vertical {
-    background-color: #334155;
+    background-color: #535647;
     border-radius: 5px;
     min-height: 36px;
     margin: 2px;
 }
 QScrollBar::handle:vertical:hover {
-    background-color: #475569;
+    background-color: #77776a;
 }
 QScrollBar::handle:vertical:pressed {
-    background-color: #3b82f6;
+    background-color: #ed793b;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     width: 0px;
@@ -542,53 +553,66 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     background: transparent;
 }
 QProgressBar {
-    background-color: #161c26;
-    border: 1px solid #252e3d;
+    background-color: #20221c;
+    border: 1px solid #535647;
     border-radius: 5px;
     height: 9px;
     text-align: center;
 }
 QProgressBar::chunk {
-    background-color: #3b82f6;
+    background-color: #ed793b;
     border-radius: 4px;
 }
 """
 
 
-class FormatPicker(QPushButton):
+class FormatPicker(QWidget):
     currentTextChanged = Signal(str)
 
     def __init__(self, value=".txt", parent=None):
         super().__init__(parent)
         self._value = value
-        self.setObjectName("FormatPicker")
-        self.setFixedWidth(86)
-        self.setAccessibleName("Output file format")
-        self.popup = QMenu(self)
-        self.popup.setObjectName("FormatPopup")
-        self.setMenu(self.popup)
-        self.actions_by_format = {}
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons = {}
         for fmt in FORMATS:
             ext = "." + fmt
-            action = self.popup.addAction(ext)
-            action.setCheckable(True)
-            action.triggered.connect(lambda checked=False, ext=ext: self.setCurrentText(ext))
-            self.actions_by_format[ext] = action
+            button = QPushButton(fmt.upper(), objectName="FormatKey")
+            button.setCheckable(True)
+            button.setMinimumWidth(48)
+            button.clicked.connect(lambda checked=False, ext=ext: self.setCurrentText(ext))
+            self.group.addButton(button)
+            layout.addWidget(button)
+            self.buttons[ext] = button
         self.setCurrentText(value)
 
     def currentText(self):
         return self._value
 
     def setCurrentText(self, value):
-        if value not in self.actions_by_format:
+        if value not in self.buttons:
             value = ".txt"
         changed = self._value != value
         self._value = value
-        self.setText(value + "   ▾")
-        for ext, action in self.actions_by_format.items():
-            action.setChecked(ext == value)
+        self.buttons[value].setChecked(True)
         if changed:
             self.currentTextChanged.emit(value)
+
+
+class SegmentMeter(QProgressBar):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor("#10120e"))
+        span = max(1, self.maximum() - self.minimum())
+        ratio = max(0, min(1, (self.value() - self.minimum()) / span))
+        for i in range(40):
+            x = int(i * self.width() / 40)
+            right = int((i + 1) * self.width() / 40)
+            painter.fillRect(x + 2, 3, max(1, right - x - 4), max(1, self.height()-6),
+                QColor("#ed793b" if i < round(ratio * 40) else "#393d30"))
 
 
 class CustomMergeWindow(QMainWindow):
@@ -654,7 +678,7 @@ class CustomMergeWindow(QMainWindow):
         title_lbl.setObjectName("TitleText")
         top_layout.addWidget(title_lbl)
 
-        path_lbl = QLabel(str(self.root_dir))
+        path_lbl = QLabel("v1.0.5")
         path_lbl.setObjectName("SubPathText")
         top_layout.addWidget(path_lbl, stretch=1)
 
@@ -675,6 +699,30 @@ class CustomMergeWindow(QMainWindow):
         body = QVBoxLayout()
         body.setContentsMargins(18, 14, 18, 0)
         body.setSpacing(10)
+
+        self.instrument = QFrame(objectName="Instrument")
+        panel = QVBoxLayout(self.instrument)
+        panel.setContentsMargins(14, 10, 14, 12)
+        self.instrument_title = QLabel("SOURCE INPUT / LOCAL STORAGE", objectName="InstrumentLabel")
+        panel.addWidget(self.instrument_title)
+        self.instrument_path = QLabel(str(self.root_dir), objectName="InstrumentPath")
+        self.instrument_path.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.instrument_path.setWordWrap(True)
+        panel.addWidget(self.instrument_path)
+        metrics = QHBoxLayout()
+        self.metric_labels = []
+        self.metric_values = []
+        for label in ("FILES", "DATA / KB", "EST. TOKENS", "LINES", "CHARACTERS", "ELAPSED"):
+            col = QVBoxLayout()
+            key = QLabel(label, objectName="InstrumentLabel")
+            value = QLabel("—", objectName="InstrumentValue")
+            col.addWidget(key)
+            col.addWidget(value)
+            metrics.addLayout(col, 1)
+            self.metric_labels.append(key)
+            self.metric_values.append(value)
+        panel.addLayout(metrics)
+        body.addWidget(self.instrument)
 
         toolbar = QHBoxLayout()
         self.summary_lbl = QLabel("")
@@ -711,12 +759,20 @@ class CustomMergeWindow(QMainWindow):
         self.status_lbl.setObjectName("StatusText")
         body.addWidget(self.status_lbl)
 
-        self.progress = QProgressBar()
+        self.progress = SegmentMeter()
+        self.progress.setFixedHeight(22)
         self.progress.setTextVisible(False)
         self.progress.setRange(0, 1)
         self.progress.setValue(0)
         body.addWidget(self.progress)
 
+        footer_panel = QFrame(objectName="ControlPanel")
+        footer_body = QVBoxLayout(footer_panel)
+        footer_body.setContentsMargins(12, 10, 12, 10)
+        formats_row = QHBoxLayout()
+        formats_row.addWidget(QLabel("OUTPUT FORMAT", objectName="FieldLabel"))
+        formats_row.addStretch()
+        footer_body.addLayout(formats_row)
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 4, 0, 0)
         footer.setSpacing(8)
@@ -746,7 +802,7 @@ class CustomMergeWindow(QMainWindow):
         self.format_box = FormatPicker("." + saved if saved in FORMATS else ".txt")
         self.format_box.setFixedHeight(self.output_name_input.sizeHint().height())
         self.format_box.currentTextChanged.connect(self._format_changed)
-        footer.addWidget(self.format_box)
+        formats_row.addWidget(self.format_box)
         self.btn_back = QPushButton("Back")
         self.btn_back.setProperty("class", "PillBtn")
         self.btn_back.clicked.connect(self._back)
@@ -768,7 +824,8 @@ class CustomMergeWindow(QMainWindow):
         self.btn_close.clicked.connect(self._close_or_cancel)
         footer.addWidget(self.btn_close)
 
-        body.addLayout(footer)
+        footer_body.addLayout(footer)
+        body.addWidget(footer_panel)
         shell_layout.addLayout(body)
 
         self.side_panel = QFrame(outer)
@@ -823,7 +880,8 @@ class CustomMergeWindow(QMainWindow):
         self.output_name_input.hide()
         self.btn_back.hide()
         self.btn_output.hide()
-        self.summary_lbl.setText("LIVE MERGE OUTPUT")
+        self.summary_lbl.setText("02 / PROCESSING CHAMBER")
+        self.instrument_title.setText("PROCESSING / LOCAL STORAGE")
 
     def _format_changed(self, value):
         QSettings("MergeFilesToText", "Preferences").setValue("format_v104", value[1:])
@@ -851,7 +909,8 @@ class CustomMergeWindow(QMainWindow):
         self.btn_uninstall.setEnabled(enabled)
         self.btn_close.setEnabled(True)
         if enabled:
-            self._refresh_summary()
+            if self.stack.currentWidget() == self.tree:
+                self._refresh_summary()
         else:
             self.btn_merge.setEnabled(False)
 
@@ -914,7 +973,7 @@ class CustomMergeWindow(QMainWindow):
                     )
                     folder_item.setCheckState(0, Qt.Checked)
                     folder_item.setFont(0, folder_font)
-                    folder_item.setForeground(0, QColor("#7dd3fc"))
+                    folder_item.setForeground(0, QColor("#d2ab60"))
                     folder_item.setExpanded(False)
                     folder_map[running_key] = folder_item
                 parent_item = folder_map[running_key]
@@ -940,9 +999,9 @@ class CustomMergeWindow(QMainWindow):
             )
             file_item.setCheckState(0, Qt.Checked)
             file_item.setFont(0, file_font)
-            file_item.setForeground(0, QColor("#e6edf7"))
+            file_item.setForeground(0, QColor("#e1dfce"))
             file_item.setFont(1, meta_font)
-            file_item.setForeground(1, QColor("#6b778d"))
+            file_item.setForeground(1, QColor("#a4a295"))
             file_item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
             file_item.setData(0, int(Qt.UserRole) + 1, kb * 1024)
             self._file_items.append((file_item, file_path))
@@ -978,10 +1037,10 @@ class CustomMergeWindow(QMainWindow):
         is_checked = item.checkState(0) == Qt.Checked
         is_folder = item.data(0, Qt.UserRole) == "folder"
         if is_folder:
-            item.setForeground(0, QColor("#7dd3fc" if is_checked else "#4b5e75"))
+            item.setForeground(0, QColor("#d2ab60" if is_checked else "#77776a"))
         else:
-            item.setForeground(0, QColor("#e6edf7" if is_checked else "#5d6778"))
-            item.setForeground(1, QColor("#6b778d" if is_checked else "#434b59"))
+            item.setForeground(0, QColor("#e1dfce" if is_checked else "#77776a"))
+            item.setForeground(1, QColor("#a4a295" if is_checked else "#66685d"))
         for i in range(item.childCount()):
             self._apply_row_dimming(item.child(i))
 
@@ -995,7 +1054,7 @@ class CustomMergeWindow(QMainWindow):
             self._apply_row_dimming(item)
             parent = item.parent()
             while parent is not None:
-                parent.setForeground(0, QColor("#7dd3fc" if parent.checkState(0) == Qt.Checked else "#4b5e75"))
+                parent.setForeground(0, QColor("#d2ab60" if parent.checkState(0) == Qt.Checked else "#77776a"))
                 parent = parent.parent()
             self._refresh_summary()
         finally:
@@ -1020,8 +1079,13 @@ class CustomMergeWindow(QMainWindow):
         )
         total = len(self._file_items)
         out_name = self._resolve_output_path().name
+        data = sum(item.data(0, int(Qt.UserRole) + 1) or 0 for item, _ in self._file_items if item.checkState(0) == Qt.Checked)
+        self.instrument_title.setText("SOURCE INPUT / LOCAL STORAGE")
+        self.instrument_path.setText(str(self.root_dir))
+        for i, value in enumerate((f"{selected:,}", f"{data/1024:,.1f}", f"~{data//4:,}", "—", "—", "—")):
+            self.metric_values[i].setText(value)
         self.summary_lbl.setText(
-            f"{selected} of {total} selected • ~{sum(item.data(0, Qt.UserRole + 1) or 0 for item, _ in self._file_items if item.checkState(0) == Qt.Checked) // 4:,} tokens • {out_name}"
+            f"01 / SOURCE MANIFEST   •   {selected} of {total} selected • ~{sum(item.data(0, Qt.UserRole + 1) or 0 for item, _ in self._file_items if item.checkState(0) == Qt.Checked) // 4:,} tokens • {out_name}"
         )
         self.btn_merge.setEnabled(selected > 0)
 
@@ -1100,7 +1164,7 @@ class CustomMergeWindow(QMainWindow):
         self.btn_close.setText("Close")
         self._set_controls_enabled(True)
         self.btn_back.show()
-        self.summary_lbl.setText("MERGE OUTPUT")
+        self.summary_lbl.setText("02 / MERGE OUTPUT")
 
     def _on_finished(self, count, out_file):
         self._poll_preview()
@@ -1110,7 +1174,7 @@ class CustomMergeWindow(QMainWindow):
         self.status_lbl.setText(f"Done — merged {count} file(s) into {out_file}")
 
     def _on_cancelled(self):
-        self.status_lbl.setText("Merge cancelled. No completed output was created.")
+        self.status_lbl.setText("Merge cancelled. Previous output, if any, was preserved.")
 
     def _on_failed(self, err_msg):
         self.status_lbl.setText(f"Error: {err_msg}")
@@ -1119,10 +1183,10 @@ class CustomMergeWindow(QMainWindow):
 def show_settings(self):
     dialog = QDialog(self)
     dialog.setWindowTitle("Settings")
-    dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
+    dialog.setStyleSheet(STYLESHEET + "QDialog { background: #24241f; color: #e6e1cf; } QLabel { color: #e6e1cf; }")
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(20, 20, 20, 20)
-    layout.addWidget(QLabel("SETTINGS  •  Version 1.0.4"))
+    layout.addWidget(QLabel("SETTINGS  •  Version 1.0.5"))
     installed = Path(sys.executable).parent
     uninstaller = installed / "unins000.exe"
     layout.addWidget(QLabel("Installation: " + str(installed)))
@@ -1160,15 +1224,15 @@ def show_settings(self):
 class WelcomeWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Merge Files to Text — 1.0.4")
-        self.setStyleSheet(STYLESHEET + "QWidget { background: #11151c; color: #e6edf7; }")
+        self.setWindowTitle("Merge Files to Text — 1.0.5")
+        self.setStyleSheet(STYLESHEET + "QWidget { background: #24241f; color: #e1dfce; }")
         self.setAcceptDrops(True)
         self.resize(680, 420)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24,24,24,24)
         layout.setSpacing(16)
         title = QLabel("Welcome to Merge Files to Text")
-        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #f3f6fa;")
+        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #e6e1cf;")
         layout.addWidget(title)
         layout.addWidget(QLabel("HOW TO USE", objectName="SideTitleText"))
         for line in ("1. Right-click a folder or empty space inside it.",
