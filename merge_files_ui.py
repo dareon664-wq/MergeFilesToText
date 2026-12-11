@@ -2,6 +2,7 @@
 import re
 import sys
 import winreg
+import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Signal, QPoint, QPointF, QFileInfo, QSize, QRect
@@ -9,6 +10,8 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPolygonF, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QDialog,
+    QMessageBox,
     QFileIconProvider,
     QHBoxLayout,
     QLabel,
@@ -132,8 +135,6 @@ class MergeWorker(QThread):
     def run(self):
         try:
             self.merged_path.parent.mkdir(parents=True, exist_ok=True)
-            if self.merged_path.exists():
-                self.merged_path.unlink()
 
             rel_list = [
                 f.relative_to(self.root_dir).as_posix() for f in self.selected_files
@@ -143,7 +144,7 @@ class MergeWorker(QThread):
             header_block = f"{sep}\nFILES\n{sep}\n" + "\n".join(rel_list) + "\n\n"
             self.chunk_generated.emit(header_block)
 
-            with self.merged_path.open("w", encoding="utf-8", errors="replace") as out:
+            with self.merged_path.open("x", encoding="utf-8", errors="replace") as out:
                 out.write(header_block)
 
                 total = len(self.selected_files)
@@ -600,8 +601,10 @@ class CustomMergeWindow(QMainWindow):
         footer.setContentsMargins(0, 4, 0, 0)
         footer.setSpacing(8)
 
-        self.btn_uninstall = QPushButton("Uninstall Menu")
-        self.btn_uninstall.setObjectName("DangerBtn")
+        self.btn_uninstall = QPushButton("⚙")
+        self.btn_uninstall.setToolTip("Settings")
+        self.btn_uninstall.setFixedWidth(40)
+        self.btn_uninstall.setProperty("class", "PillBtn")
         self.btn_uninstall.clicked.connect(self._on_uninstall)
         footer.addWidget(self.btn_uninstall)
 
@@ -864,9 +867,44 @@ class CustomMergeWindow(QMainWindow):
         self.btn_merge.setEnabled(selected > 0)
 
     def _on_uninstall(self):
-        unregister_context_menu()
-        self.status_lbl.setText("Removed 'Merge Files to Text' from Windows right-click menu.")
-        self.btn_uninstall.setEnabled(False)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Settings")
+        dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.0"))
+        installed = Path(sys.executable).parent
+        uninstaller = installed / "unins000.exe"
+        layout.addWidget(QLabel("Installation: " + str(installed)))
+        registered = []
+        for path in REG_PATHS:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path):
+                    registered.append(path)
+            except OSError:
+                pass
+        layout.addWidget(QLabel(f"Explorer integration: {len(registered)}/2 entries registered"))
+        button = QPushButton("Complete Uninstall")
+        button.setObjectName("DangerBtn")
+        layout.addWidget(button)
+        def uninstall():
+            if QMessageBox.question(dialog, "Complete Uninstall",
+                "Remove the application and Explorer integration? Your project files and merged documents will be preserved.") != QMessageBox.StandardButton.Yes:
+                return
+            if getattr(sys, "frozen", False) and uninstaller.is_file():
+                try:
+                    subprocess.Popen([str(uninstaller)], cwd=str(installed))
+                except OSError as exc:
+                    QMessageBox.critical(dialog, "Uninstall failed", str(exc))
+                    return
+                dialog.accept()
+                self.close()
+            else:
+                unregister_context_menu()
+                QMessageBox.information(dialog, "Source mode", "Explorer entries removed. Source files are not automatically deleted.")
+                dialog.accept()
+        button.clicked.connect(uninstall)
+        dialog.exec()
 
     def _on_merge(self):
         selected_paths = [
@@ -877,6 +915,9 @@ class CustomMergeWindow(QMainWindow):
             return
 
         merged_path = self._resolve_output_path()
+        if merged_path.exists():
+            self.status_lbl.setText("Output already exists. Choose a new name to protect existing files.")
+            return
         self._set_controls_enabled(False)
         self._show_side_panel()
         self.live_preview.clear()
