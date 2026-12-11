@@ -61,7 +61,7 @@ The application scans your folder and displays supported files in an expandable 
 
 ### 03 — Name it and merge
 
-Enter your preferred output filename, select Markdown, TXT, XML or JSON, and click **Merge**. Plain text (TXT) is the default. The directory tree switches to the full-width preview without resizing the window. Use Back after completion to restore your selections. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
+Enter your preferred output filename, select TXT, MD, XML or JSON using the format buttons, and click **Merge**. Plain text (TXT) is the default. The directory tree switches to the full-width preview without resizing the window. Use Back after completion to restore your selections. Watch the bounded live preview, processed file count, output size and speed as your document is created. Cancel safely if needed; the preview shows only recent text, while the saved document contains the complete output. The default output is `MERGED_FolderName.txt` in the selected folder.
 
 Your new text document can now be attached to an AI conversation, shared with another developer, or saved for reference.
 
@@ -76,6 +76,10 @@ Your new text document can now be attached to an AI conversation, shared with an
 
 All formats use a selected-path index and preserve decoded source text, including indentation and line endings. UTF-8 and BOM-marked UTF-16/UTF-32 are supported; invalid encodings are reported instead of silently replacing characters. XML rejects characters that XML 1.0 cannot represent; choose TXT or JSON for those files. Token counts are approximate, calculated locally from file sizes, not a model-specific tokenizer.
 
+## Industrial interface
+
+The redesigned interface uses an olive-green instrument display, burnt-orange controls, physical format buttons and a segmented progress meter. After merging, the output report shows the actual UTF-8 size, line count, character count, elapsed time and an approximate token count. Statistics include document formatting and are displayed in the interface, not inserted into the merged source content.
+
 ## Features
 
 | | |
@@ -87,7 +91,7 @@ All formats use a selected-path index and preserve decoded source text, includin
 | **Structured output** | Relative file paths and directory labels keep the source context readable. |
 | **Automatic filtering** | Skips common dependency and build folders, unsupported extensions and files above 2 MiB. |
 | **Local processing** | No AI API, account or internet connection required to merge files. |
-| **Overwrite protection** | Existing output files are not overwritten; choose a new name instead. |
+| **Overwrite protection** | Recognized merged documents are automatically replaced after a successful merge; other existing files are protected. |
 | **Complete uninstall** | Remove the installed application and Explorer integration from Settings. |
 
 ### Example output
@@ -178,7 +182,7 @@ Distribute only `release/MergeFilesToText-Setup.exe`. The standard Inno Setup wi
 ### Test checklist
 
 - Install as a standard user and check both Explorer context menus.
-- Merge selected files and verify overwrite protection.
+- Merge selected files and verify automatic replacement of merged documents and protection of other files.
 - Open Settings from the bottom-left gear.
 - Uninstall and verify file and registry cleanup.
 - Reinstall from the same downloaded EXE.
