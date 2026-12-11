@@ -2,7 +2,7 @@
 [Setup]
 AppId=MergeFilesToText
 AppName={#AppName}
-AppVersion=1.0.4
+AppVersion=1.0.5
 DefaultDirName={localappdata}\Programs\MergeFilesToText
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -49,7 +49,7 @@ begin
     'Yes: Reinstall or update' + #13#10 + 'No: Uninstall' + #13#10 + 'Cancel: Exit setup',
     mbConfirmation, MB_YESNOCANCEL);
   if Choice = IDYES then begin
-    if CompareStr(Version, '1.0.4') > 0 then begin
+    if CompareStr(Version, '1.0.5') > 0 then begin
       MsgBox('A newer version is installed. Uninstall it first if you intend to downgrade.', mbInformation, MB_OK);
       Result := False;
     end;
