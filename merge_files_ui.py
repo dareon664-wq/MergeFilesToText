@@ -3,9 +3,12 @@ import re
 import sys
 import winreg
 import subprocess
+import time
+import tempfile
+import threading
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal, QPoint, QPointF, QFileInfo, QSize, QRect
+from PySide6.QtCore import Qt, QThread, Signal, QPoint, QPointF, QFileInfo, QSize, QRect, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPolygonF, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -120,54 +123,100 @@ def scan_files(root_dir: Path) -> list[Path]:
     return matched
 
 
+class ScanWorker(QThread):
+    scanned = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, root):
+        super().__init__()
+        self.root = root
+
+    def run(self):
+        try:
+            self.scanned.emit(scan_files(self.root))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class MergeWorker(QThread):
-    progress_changed = Signal(int, int, str)
-    chunk_generated = Signal(str)
     finished_merge = Signal(int, str)
     failed_merge = Signal(str)
+    cancelled = Signal()
 
-    def __init__(self, root_dir: Path, merged_path: Path, selected_files: list[Path]):
+    def __init__(self, root_dir, merged_path, selected_files):
         super().__init__()
         self.root_dir = root_dir
         self.merged_path = merged_path
         self.selected_files = selected_files
+        self.lock = threading.Lock()
+        self.snapshot = (0, "", 0, 0.0, "")
+        self.started_at = time.monotonic()
 
     def run(self):
+        temp = None
         try:
             self.merged_path.parent.mkdir(parents=True, exist_ok=True)
-
-            rel_list = [
-                f.relative_to(self.root_dir).as_posix() for f in self.selected_files
-            ]
-
+            rel_list = [f.relative_to(self.root_dir).as_posix() for f in self.selected_files]
             sep = "=" * 80
-            header_block = f"{sep}\nFILES\n{sep}\n" + "\n".join(rel_list) + "\n\n"
-            self.chunk_generated.emit(header_block)
-
-            with self.merged_path.open("x", encoding="utf-8", errors="replace") as out:
-                out.write(header_block)
-
-                total = len(self.selected_files)
-                for idx, (file_path, rel_path) in enumerate(
-                    zip(self.selected_files, rel_list), start=1
-                ):
+            preview = ""
+            size = 0
+            idx = 0
+            rel_path = ""
+            last = 0.0
+            def publish(force=False):
+                nonlocal last
+                now = time.monotonic()
+                if force or now - last >= 0.15:
+                    with self.lock:
+                        self.snapshot = (idx, rel_path, size, now - self.started_at, preview)
+                    last = now
+            def check():
+                if self.isInterruptionRequested():
+                    raise InterruptedError()
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", errors="replace",
+                    buffering=262144, dir=self.merged_path.parent, prefix=".merge-", suffix=".tmp", delete=False) as out:
+                temp = Path(out.name)
+                def write(chunk):
+                    nonlocal preview, size
+                    out.write(chunk)
+                    size += len(chunk.replace("\n", os.linesep).encode("utf-8", errors="replace"))
+                    preview = (preview + chunk[-32768:])[-32768:]
+                    publish()
+                write(f"{sep}\nFILES\n{sep}\n")
+                for rel in rel_list:
+                    check()
+                    write(rel + "\n")
+                write("\n")
+                for file_path, rel_path in zip(self.selected_files, rel_list):
+                    check()
                     rel_dir = rel_path.rsplit("/", 1)[0] if "/" in rel_path else "."
-                    self.progress_changed.emit(idx, total, rel_path)
-
-                    content = file_path.read_text(encoding="utf-8", errors="replace")
-                    file_block = (
-                        f"{sep}\n"
-                        f"DIRECTORY: {rel_dir}\n"
-                        f"FILE:      {rel_path}\n"
-                        f"{sep}\n"
-                        f"{content}\n\n"
-                    )
-                    out.write(file_block)
-                    self.chunk_generated.emit(file_block)
-
-            self.finished_merge.emit(len(self.selected_files), str(self.merged_path))
+                    write(f"{sep}\nDIRECTORY: {rel_dir}\nFILE:      {rel_path}\n{sep}\n")
+                    with file_path.open("r", encoding="utf-8", errors="replace") as source:
+                        while True:
+                            check()
+                            chunk = source.read(65536)
+                            if not chunk:
+                                break
+                            write(chunk)
+                    write("\n\n")
+                    idx += 1
+                    publish()
+            check()
+            # Windows rename fails if the destination already exists.
+            temp.rename(self.merged_path)
+            temp = None
+            publish(True)
+            self.finished_merge.emit(idx, str(self.merged_path))
+        except InterruptedError:
+            self.cancelled.emit()
         except Exception as exc:
             self.failed_merge.emit(str(exc))
+        finally:
+            if temp is not None:
+                try:
+                    temp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 class CheckmarkProxyStyle(QProxyStyle):
@@ -503,8 +552,17 @@ class CustomMergeWindow(QMainWindow):
         self.setStyleSheet(STYLESHEET)
 
         self._build_ui()
-        self._populate_tree(scan_files(self.root_dir))
         self._refresh_summary()
+        self._set_controls_enabled(False)
+        self.status_lbl.setText("Scanning files…")
+        self._scan = ScanWorker(self.root_dir)
+        self._scan.scanned.connect(self._scan_ready)
+        self._scan.failed.connect(self._scan_failed)
+        self._scan.start()
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setInterval(150)
+        self._preview_timer.timeout.connect(self._poll_preview)
+        self._last_preview = None
 
     def _build_ui(self):
         outer = QWidget(self)
@@ -629,7 +687,7 @@ class CustomMergeWindow(QMainWindow):
 
         self.btn_close = QPushButton("Close")
         self.btn_close.setProperty("class", "PillBtn")
-        self.btn_close.clicked.connect(self.close)
+        self.btn_close.clicked.connect(self._close_or_cancel)
         footer.addWidget(self.btn_close)
 
         body.addLayout(footer)
@@ -657,7 +715,7 @@ class CustomMergeWindow(QMainWindow):
 
         side_top_layout.addStretch(1)
 
-        self.side_zoom_lbl = QLabel("10pt")
+        self.side_zoom_lbl = QLabel("Live tail · full output on disk")
         self.side_zoom_lbl.setObjectName("SideMetaText")
         side_top_layout.addWidget(self.side_zoom_lbl)
 
@@ -666,7 +724,9 @@ class CustomMergeWindow(QMainWindow):
         self.live_preview = QPlainTextEdit(self.side_panel)
         self.live_preview.setObjectName("LivePreviewBox")
         self.live_preview.setReadOnly(True)
-        self.live_preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.live_preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.live_preview.setMaximumBlockCount(2000)
+        self.live_preview.setUndoRedoEnabled(False)
         self._apply_preview_font(10)
         side_layout.addWidget(self.live_preview, stretch=1)
 
@@ -674,7 +734,7 @@ class CustomMergeWindow(QMainWindow):
         self._preview_font_pt = pt
         font = QFont("Cascadia Mono", pt)
         self.live_preview.setFont(font)
-        self.side_zoom_lbl.setText(f"{pt}pt")
+        self.side_zoom_lbl.setText("Live tail · full output on disk")
 
     def _auto_zoom_preview(self):
         doc = self.live_preview.document()
@@ -705,7 +765,7 @@ class CustomMergeWindow(QMainWindow):
         self.btn_select_all.setEnabled(enabled)
         self.btn_clear_all.setEnabled(enabled)
         self.btn_uninstall.setEnabled(enabled)
-        self.btn_close.setEnabled(enabled)
+        self.btn_close.setEnabled(True)
         if enabled:
             self._refresh_summary()
         else:
@@ -735,6 +795,9 @@ class CustomMergeWindow(QMainWindow):
         self.tree.clear()
         self._file_items.clear()
         folder_map: dict[str, QTreeWidgetItem] = {}
+        icon_cache = {}
+        folder_icon = self.icon_provider.icon(QFileIconProvider.IconType.Folder)
+        self.tree.setUpdatesEnabled(False)
 
         folder_font = QFont("Cascadia Mono", 12, QFont.Weight.Bold)
         file_font = QFont("Cascadia Mono", 12, QFont.Weight.Normal)
@@ -752,7 +815,7 @@ class CustomMergeWindow(QMainWindow):
                 if running_key not in folder_map:
                     folder_item = QTreeWidgetItem([folder_part, ""])
                     folder_item.setIcon(
-                        0, self.icon_provider.icon(QFileInfo(self.root_dir / running_key))
+                        0, folder_icon
                     )
                     folder_item.setData(0, Qt.UserRole, "folder")
                     if parent_item is None:
@@ -765,7 +828,7 @@ class CustomMergeWindow(QMainWindow):
                     folder_item.setCheckState(0, Qt.Checked)
                     folder_item.setFont(0, folder_font)
                     folder_item.setForeground(0, QColor("#7dd3fc"))
-                    folder_item.setExpanded(True)
+                    folder_item.setExpanded(False)
                     folder_map[running_key] = folder_item
                 parent_item = folder_map[running_key]
 
@@ -775,7 +838,10 @@ class CustomMergeWindow(QMainWindow):
                 kb = 1
 
             file_item = QTreeWidgetItem([rel_parts[-1], f"{kb} KB"])
-            file_item.setIcon(0, self.icon_provider.icon(QFileInfo(str(file_path))))
+            suffix = file_path.suffix.lower()
+            if suffix not in icon_cache:
+                icon_cache[suffix] = self.icon_provider.icon(QFileInfo(str(file_path)))
+            file_item.setIcon(0, icon_cache[suffix])
             file_item.setData(0, Qt.UserRole, "file")
             if parent_item is None:
                 self.tree.addTopLevelItem(file_item)
@@ -796,7 +862,9 @@ class CustomMergeWindow(QMainWindow):
         header = self.tree.header()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, header.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, header.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(1, header.ResizeMode.Fixed)
+        self.tree.setColumnWidth(1, 90)
+        self.tree.setUpdatesEnabled(True)
         self._syncing = False
 
     def _set_children_state(self, item: QTreeWidgetItem, state: Qt.CheckState):
@@ -836,8 +904,11 @@ class CustomMergeWindow(QMainWindow):
         try:
             self._set_children_state(item, item.checkState(0))
             self._sync_ancestors(item)
-            for i in range(self.tree.topLevelItemCount()):
-                self._apply_row_dimming(self.tree.topLevelItem(i))
+            self._apply_row_dimming(item)
+            parent = item.parent()
+            while parent is not None:
+                parent.setForeground(0, QColor("#7dd3fc" if parent.checkState(0) == Qt.Checked else "#4b5e75"))
+                parent = parent.parent()
             self._refresh_summary()
         finally:
             self._syncing = False
@@ -872,7 +943,7 @@ class CustomMergeWindow(QMainWindow):
         dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.1"))
+        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.2"))
         installed = Path(sys.executable).parent
         uninstaller = installed / "unins000.exe"
         layout.addWidget(QLabel("Installation: " + str(installed)))
@@ -927,30 +998,67 @@ class CustomMergeWindow(QMainWindow):
         self.progress.setValue(0)
 
         self._worker = MergeWorker(self.root_dir, merged_path, selected_paths)
-        self._worker.progress_changed.connect(self._on_progress)
-        self._worker.chunk_generated.connect(self._on_chunk_generated)
         self._worker.finished_merge.connect(self._on_finished)
         self._worker.failed_merge.connect(self._on_failed)
+        self._worker.cancelled.connect(self._on_cancelled)
+        self._worker.finished.connect(self._merge_thread_done)
+        self._last_preview = None
+        self.btn_close.setText("Cancel")
+        self._preview_timer.start()
         self._worker.start()
 
-    def _on_chunk_generated(self, text_chunk: str):
-        self.live_preview.moveCursor(self.live_preview.textCursor().MoveOperation.End)
-        self.live_preview.insertPlainText(text_chunk)
-        self._auto_zoom_preview()
+    def _scan_ready(self, files):
+        self._populate_tree(files)
+        self.status_lbl.setText("Uncheck any files or folders to exclude, then click Merge.")
+        self._set_controls_enabled(True)
 
-    def _on_progress(self, current: int, total: int, rel_path: str):
-        self.progress.setValue(current)
-        self.status_lbl.setText(f"Merging ({current}/{total}): {rel_path}")
+    def _scan_failed(self, error):
+        self.status_lbl.setText("Scan failed: " + error)
+        self._set_controls_enabled(True)
 
-    def _on_finished(self, count: int, out_file: str):
+    def _poll_preview(self):
+        if self._worker is None:
+            return
+        with self._worker.lock:
+            count, path, size, elapsed, preview = self._worker.snapshot
+        if preview != self._last_preview:
+            self.live_preview.setPlainText(preview)
+            self.live_preview.moveCursor(self.live_preview.textCursor().MoveOperation.End)
+            self._last_preview = preview
+        self.progress.setValue(count)
+        self.status_lbl.setText(f"Merging {count}/{len(self._worker.selected_files)} • {size / 1048576:.1f} MB • {count / max(elapsed, 0.001):.0f} files/s — {path}")
+
+    def _close_or_cancel(self):
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self.btn_close.setEnabled(False)
+        else:
+            self.close()
+
+    def closeEvent(self, event):
+        if (self._worker is not None and self._worker.isRunning()):
+            self._close_or_cancel()
+            event.ignore()
+        elif self._scan.isRunning():
+            event.ignore()
+        else:
+            event.accept()
+
+    def _merge_thread_done(self):
+        self._preview_timer.stop()
+        self.btn_close.setText("Close")
+        self._set_controls_enabled(True)
+
+    def _on_finished(self, count, out_file):
+        self._poll_preview()
         self.progress.setValue(self.progress.maximum())
         self.status_lbl.setText(f"Done — merged {count} file(s) into {out_file}")
-        self._auto_zoom_preview()
-        self._set_controls_enabled(True)
 
-    def _on_failed(self, err_msg: str):
+    def _on_cancelled(self):
+        self.status_lbl.setText("Merge cancelled. No completed output was created.")
+
+    def _on_failed(self, err_msg):
         self.status_lbl.setText(f"Error: {err_msg}")
-        self._set_controls_enabled(True)
 
 
 def main():
