@@ -886,7 +886,7 @@ class CustomMergeWindow(QMainWindow):
             file_item.setFont(1, meta_font)
             file_item.setForeground(1, QColor("#6b778d"))
             file_item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-            file_item.setData(0, Qt.UserRole + 1, kb * 1024)
+            file_item.setData(0, int(Qt.UserRole) + 1, kb * 1024)
             self._file_items.append((file_item, file_path))
 
         header = self.tree.header()
@@ -968,44 +968,7 @@ class CustomMergeWindow(QMainWindow):
         self.btn_merge.setEnabled(selected > 0)
 
     def _on_uninstall(self):
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Settings")
-        dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(QLabel("SETTINGS  •  Version 1.0.3"))
-        installed = Path(sys.executable).parent
-        uninstaller = installed / "unins000.exe"
-        layout.addWidget(QLabel("Installation: " + str(installed)))
-        registered = []
-        for path in REG_PATHS:
-            try:
-                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path):
-                    registered.append(path)
-            except OSError:
-                pass
-        layout.addWidget(QLabel(f"Explorer integration: {len(registered)}/2 entries registered"))
-        button = QPushButton("Complete Uninstall")
-        button.setObjectName("DangerBtn")
-        layout.addWidget(button)
-        def uninstall():
-            if QMessageBox.question(dialog, "Complete Uninstall",
-                "Remove the application and Explorer integration? Your project files and merged documents will be preserved.") != QMessageBox.StandardButton.Yes:
-                return
-            if getattr(sys, "frozen", False) and uninstaller.is_file():
-                try:
-                    subprocess.Popen([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], cwd=str(installed.parent))
-                except OSError as exc:
-                    QMessageBox.critical(dialog, "Uninstall failed", str(exc))
-                    return
-                dialog.accept()
-                self.close()
-            else:
-                unregister_context_menu()
-                QMessageBox.information(dialog, "Source mode", "Explorer entries removed. Source files are not automatically deleted.")
-                dialog.accept()
-        button.clicked.connect(uninstall)
-        dialog.exec()
+        show_settings(self)
 
     def _on_merge(self):
         selected_paths = [
@@ -1095,6 +1058,114 @@ class CustomMergeWindow(QMainWindow):
         self.status_lbl.setText(f"Error: {err_msg}")
 
 
+def show_settings(self):
+    dialog = QDialog(self)
+    dialog.setWindowTitle("Settings")
+    dialog.setStyleSheet(STYLESHEET + "QDialog { background: #11151c; color: #e6ecf5; } QLabel { color: #e6ecf5; }")
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(20, 20, 20, 20)
+    layout.addWidget(QLabel("SETTINGS  •  Version 1.0.3"))
+    installed = Path(sys.executable).parent
+    uninstaller = installed / "unins000.exe"
+    layout.addWidget(QLabel("Installation: " + str(installed)))
+    registered = []
+    for path in REG_PATHS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path):
+                registered.append(path)
+        except OSError:
+            pass
+    layout.addWidget(QLabel(f"Explorer integration: {len(registered)}/2 entries registered"))
+    button = QPushButton("Complete Uninstall")
+    button.setObjectName("DangerBtn")
+    layout.addWidget(button)
+    def uninstall():
+        if QMessageBox.question(dialog, "Complete Uninstall",
+            "Remove the application and Explorer integration? Your project files and merged documents will be preserved.") != QMessageBox.StandardButton.Yes:
+            return
+        if getattr(sys, "frozen", False) and uninstaller.is_file():
+            try:
+                subprocess.Popen([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], cwd=str(installed.parent))
+            except OSError as exc:
+                QMessageBox.critical(dialog, "Uninstall failed", str(exc))
+                return
+            dialog.accept()
+            self.close()
+        else:
+            unregister_context_menu()
+            QMessageBox.information(dialog, "Source mode", "Explorer entries removed. Source files are not automatically deleted.")
+            dialog.accept()
+    button.clicked.connect(uninstall)
+    dialog.exec()
+
+
+class WelcomeWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Merge Files to Text — 1.0.3")
+        self.setStyleSheet(STYLESHEET + "QWidget { background: #11151c; color: #e6edf7; }")
+        self.setAcceptDrops(True)
+        self.resize(680, 420)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24,24,24,24)
+        layout.setSpacing(16)
+        title = QLabel("Welcome to Merge Files to Text")
+        title.setStyleSheet("font-size: 24px; font-weight: bold; color: #f3f6fa;")
+        layout.addWidget(title)
+        layout.addWidget(QLabel("HOW TO USE", objectName="SideTitleText"))
+        for line in ("1. Right-click a folder or empty space inside it.",
+                     "2. Select Merge Files to Text (Windows 11: Show more options).",
+                     "3. Choose files, select a format and click Merge."):
+            layout.addWidget(QLabel(line))
+        layout.addWidget(QLabel("OPEN A FOLDER DIRECTLY", objectName="SideTitleText"))
+        row = QHBoxLayout()
+        self.path = QLineEdit(objectName="OutputNameInput")
+        self.path.setPlaceholderText("Enter a folder path or drop a folder here")
+        self.path.returnPressed.connect(self.open_folder)
+        row.addWidget(self.path, 1)
+        browse = QPushButton("Browse")
+        browse.setProperty("class", "PillBtn")
+        browse.clicked.connect(self.browse)
+        row.addWidget(browse)
+        layout.addLayout(row)
+        self.status = QLabel("Drag and drop a folder anywhere in this window.")
+        layout.addWidget(self.status)
+        layout.addStretch()
+        footer = QHBoxLayout()
+        gear = QPushButton("⚙")
+        gear.setProperty("class", "PillBtn")
+        gear.clicked.connect(lambda: show_settings(self))
+        footer.addWidget(gear)
+        footer.addStretch()
+        button = QPushButton("Open Folder", objectName="PrimaryBtn")
+        button.clicked.connect(self.open_folder)
+        footer.addWidget(button)
+        layout.addLayout(footer)
+
+    def browse(self):
+        folder = QFileDialog.getExistingDirectory(self, "Choose folder")
+        if folder:
+            self.path.setText(folder)
+
+    def dragEnterEvent(self, event):
+        urls = event.mimeData().urls()
+        if len(urls) == 1 and urls[0].isLocalFile() and Path(urls[0].toLocalFile()).is_dir():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        self.path.setText(event.mimeData().urls()[0].toLocalFile())
+        event.acceptProposedAction()
+
+    def open_folder(self):
+        raw = self.path.text().strip().strip('"')
+        if not raw or not Path(raw).is_dir():
+            self.status.setText("Choose an existing folder.")
+            return
+        self.merge_window = CustomMergeWindow(Path(raw).resolve())
+        self.merge_window.show()
+        self.close()
+
+
 def main():
     args = sys.argv[1:]
     if "--register" in args:
@@ -1110,7 +1181,7 @@ def main():
 
     app = QApplication(sys.argv)
     app.setFont(QFont("Segoe UI", 10))
-    win = CustomMergeWindow(resolve_target_dir(raw_target))
+    win = CustomMergeWindow(resolve_target_dir(raw_target)) if raw_target else WelcomeWindow()
     win.show()
     sys.exit(app.exec())
 
