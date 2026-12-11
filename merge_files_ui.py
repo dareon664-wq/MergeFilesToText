@@ -1,0 +1,936 @@
+﻿import os
+import re
+import sys
+import winreg
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QThread, Signal, QPoint, QPointF, QFileInfo, QSize, QRect
+from PySide6.QtGui import QColor, QFont, QPainter, QPolygonF, QPen
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QFileIconProvider,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QStyledItemDelegate,
+    QProxyStyle,
+    QStyle,
+    QStyleOptionViewItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+EXTENSIONS = {
+    ".cs", ".xaml", ".csproj", ".sln", ".manifest", ".bat", ".md", ".json", ".xml",
+    ".razor", ".cshtml", ".props", ".targets", ".config",
+    ".ps1", ".psm1", ".psd1", ".sh", ".py", ".js", ".ts", ".jsx", ".tsx",
+    ".html", ".htm", ".css", ".scss", ".sql",
+    ".yaml", ".yml", ".toml", ".ini", ".txt", ".csv",
+}
+MAX_FILE_BYTES = 2 * 1024 * 1024
+EXCLUDED_DIRS_RE = re.compile(
+    r"[\\/](bin|obj|\.git|\.vs|node_modules|packages|dist|build|TestResults|\.venv|venv)[\\/]",
+    re.IGNORECASE,
+)
+
+MENU_NAME = "Merge Files to Text"
+REG_PATHS = [
+    r"Software\Classes\Directory\shell\CombineSourceFiles",
+    r"Software\Classes\Directory\Background\shell\CombineSourceFiles",
+]
+
+
+def resolve_target_dir(raw_target: str) -> Path:
+    if raw_target:
+        cleaned = raw_target.strip().strip('"')
+        p = Path(cleaned)
+        if p.exists():
+            return p.resolve() if p.is_dir() else p.parent.resolve()
+    return Path.cwd().resolve()
+
+
+def register_context_menu() -> None:
+    python_exe = sys.executable
+    script_file = str(Path(__file__).resolve())
+    pythonw = Path(python_exe).with_name("pythonw.exe")
+    runner = str(pythonw) if pythonw.exists() else python_exe
+
+    dir_cmd = f'"{runner}" "{script_file}" --target "%1"'
+    bg_cmd = f'"{runner}" "{script_file}" --target "%V"'
+
+    for base_key_path, cmd in zip(REG_PATHS, [dir_cmd, bg_cmd]):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, base_key_path) as k:
+            winreg.SetValueEx(k, "", 0, winreg.REG_SZ, MENU_NAME)
+            winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, runner)
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, rf"{base_key_path}\command") as ck:
+            winreg.SetValueEx(ck, "", 0, winreg.REG_SZ, cmd)
+
+
+def unregister_context_menu() -> None:
+    def _delete_tree(root, subkey):
+        try:
+            with winreg.OpenKey(root, subkey, 0, winreg.KEY_ALL_ACCESS) as key:
+                while True:
+                    try:
+                        child = winreg.EnumKey(key, 0)
+                        _delete_tree(root, rf"{subkey}\{child}")
+                    except OSError:
+                        break
+            winreg.DeleteKey(root, subkey)
+        except FileNotFoundError:
+            pass
+
+    for path in REG_PATHS:
+        _delete_tree(winreg.HKEY_CURRENT_USER, path)
+
+
+def scan_files(root_dir: Path) -> list[Path]:
+    matched: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = [
+            d for d in dirnames
+            if not EXCLUDED_DIRS_RE.search(os.path.join(dirpath, d) + os.sep)
+        ]
+        for fn in filenames:
+            if fn.startswith("MERGED_") and fn.lower().endswith(".txt"):
+                continue
+            full_path = Path(dirpath) / fn
+            if full_path.suffix.lower() not in EXTENSIONS:
+                continue
+            try:
+                if full_path.stat().st_size > MAX_FILE_BYTES:
+                    continue
+            except OSError:
+                continue
+            if EXCLUDED_DIRS_RE.search(str(full_path)):
+                continue
+            matched.append(full_path)
+
+    matched.sort(key=lambda p: str(p).lower())
+    return matched
+
+
+class MergeWorker(QThread):
+    progress_changed = Signal(int, int, str)
+    chunk_generated = Signal(str)
+    finished_merge = Signal(int, str)
+    failed_merge = Signal(str)
+
+    def __init__(self, root_dir: Path, merged_path: Path, selected_files: list[Path]):
+        super().__init__()
+        self.root_dir = root_dir
+        self.merged_path = merged_path
+        self.selected_files = selected_files
+
+    def run(self):
+        try:
+            self.merged_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.merged_path.exists():
+                self.merged_path.unlink()
+
+            rel_list = [
+                f.relative_to(self.root_dir).as_posix() for f in self.selected_files
+            ]
+
+            sep = "=" * 80
+            header_block = f"{sep}\nFILES\n{sep}\n" + "\n".join(rel_list) + "\n\n"
+            self.chunk_generated.emit(header_block)
+
+            with self.merged_path.open("w", encoding="utf-8", errors="replace") as out:
+                out.write(header_block)
+
+                total = len(self.selected_files)
+                for idx, (file_path, rel_path) in enumerate(
+                    zip(self.selected_files, rel_list), start=1
+                ):
+                    rel_dir = rel_path.rsplit("/", 1)[0] if "/" in rel_path else "."
+                    self.progress_changed.emit(idx, total, rel_path)
+
+                    content = file_path.read_text(encoding="utf-8", errors="replace")
+                    file_block = (
+                        f"{sep}\n"
+                        f"DIRECTORY: {rel_dir}\n"
+                        f"FILE:      {rel_path}\n"
+                        f"{sep}\n"
+                        f"{content}\n\n"
+                    )
+                    out.write(file_block)
+                    self.chunk_generated.emit(file_block)
+
+            self.finished_merge.emit(len(self.selected_files), str(self.merged_path))
+        except Exception as exc:
+            self.failed_merge.emit(str(exc))
+
+
+class CheckmarkProxyStyle(QProxyStyle):
+    """Draws a clear white checkmark inside checked tree-widget indicators."""
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        super().drawPrimitive(element, option, painter, widget)
+
+
+
+class TreeArrowDelegate(QStyledItemDelegate):
+    """Paints normal item content first, then centers a chevron in the folder branch column."""
+
+    def __init__(self, tree: QTreeWidget, parent=None):
+        super().__init__(parent)
+        self._tree = tree
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index):
+        super().paint(painter, option, index)
+
+        # QSS paints the blue checkbox background but does not reliably paint
+        # a glyph. Draw the tick over the indicator using the row's own
+        # coordinates (not the branch/indentation coordinates).
+        if index.column() == 0 and index.data(Qt.CheckStateRole) == Qt.Checked:
+            # The indicator follows the item's left padding in this tree.
+            # Keep the tick centered in the 15x15 QTreeWidget indicator.
+            indicator = QRect(
+                option.rect.left() + 8,
+                option.rect.center().y() - 7,
+                15,
+                15,
+            )
+            x, y, w, h = indicator.x(), indicator.y(), indicator.width(), indicator.height()
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(
+                QColor("#ffffff"),
+                2.0,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            ))
+            painter.drawLine(
+                QPointF(x + w * 0.24, y + h * 0.52),
+                QPointF(x + w * 0.43, y + h * 0.70),
+            )
+            painter.drawLine(
+                QPointF(x + w * 0.43, y + h * 0.70),
+                QPointF(x + w * 0.78, y + h * 0.31),
+            )
+            painter.restore()
+
+        item = self._tree.itemFromIndex(index)
+        is_folder = bool(item is not None and item.data(0, Qt.UserRole) == "folder")
+
+        if is_folder and index.column() == 0:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setClipping(False)
+
+            indent = max(16, self._tree.indentation())
+            cx = option.rect.left() - (indent * 0.5)
+            cy = option.rect.center().y()
+            expanded = self._tree.isExpanded(index)
+
+            if expanded:
+                poly = QPolygonF([
+                    QPointF(cx - 4.5, cy - 2.5),
+                    QPointF(cx + 4.5, cy - 2.5),
+                    QPointF(cx, cy + 3.5),
+                ])
+            else:
+                poly = QPolygonF([
+                    QPointF(cx - 2.5, cy - 4.5),
+                    QPointF(cx + 3.5, cy),
+                    QPointF(cx - 2.5, cy + 4.5),
+                ])
+
+            color = QColor("#38bdf8") if item.checkState(0) == Qt.Checked else QColor("#56708c")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawPolygon(poly)
+            painter.restore()
+
+
+
+STYLESHEET = """
+QMainWindow {
+    background-color: #0d1015;
+}
+QFrame#AppShell, QFrame#SidePanel {
+    background-color: #11151c;
+    border: 1px solid #232a36;
+    border-radius: 14px;
+}
+QFrame#TopBar, QFrame#SideTopBar {
+    background-color: #151a23;
+    border-top-left-radius: 14px;
+    border-top-right-radius: 14px;
+    border-bottom: 1px solid #202733;
+}
+QLabel#TitleText {
+    color: #f3f6fa;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#SideTitleText {
+    color: #93c5fd;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+QLabel#SideMetaText {
+    color: #7d899c;
+    font-size: 11px;
+}
+QLabel#SubPathText {
+    color: #7d899c;
+    font-size: 11.5px;
+}
+QLabel#SummaryText {
+    color: #b8c2d1;
+    font-size: 12px;
+}
+QLabel#StatusText {
+    color: #e6ecf5;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#FieldLabel {
+    color: #9aa7ba;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLineEdit#OutputNameInput {
+    background-color: #0e1218;
+    color: #f1f5f9;
+    border: 1px solid #2c3545;
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 12px;
+}
+QLineEdit#OutputNameInput:focus {
+    border-color: #3b82f6;
+}
+QLineEdit#OutputNameInput:disabled {
+    color: #647084;
+    border-color: #1e2430;
+}
+QPlainTextEdit#LivePreviewBox {
+    background-color: #0b0e14;
+    color: #cbd5e1;
+    border: 1px solid #1e2634;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+}
+QPushButton#WinBtn {
+    background-color: #1b212d;
+    color: #b2becf;
+    border: 1px solid #283142;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+QPushButton#WinBtn:hover {
+    background-color: #273041;
+    color: #ffffff;
+    border-color: #3a475e;
+}
+QPushButton#CloseWinBtn {
+    background-color: #24161b;
+    color: #f3a4ad;
+    border: 1px solid #47252f;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+QPushButton#CloseWinBtn:hover {
+    background-color: #dc2626;
+    color: #ffffff;
+    border-color: #ef4444;
+}
+QPushButton#CloseWinBtn:pressed {
+    background-color: #991b1b;
+    color: #ffffff;
+}
+QPushButton.PillBtn {
+    background-color: #1a202c;
+    color: #e2e8f0;
+    border: 1px solid #2c3545;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton.PillBtn:hover {
+    background-color: #232b3b;
+    border-color: #3f4b61;
+}
+QPushButton.PillBtn:disabled {
+    color: #5c6678;
+    border-color: #1f2530;
+}
+QPushButton#PrimaryBtn {
+    background-color: #2563eb;
+    color: #ffffff;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 18px;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+QPushButton#PrimaryBtn:hover {
+    background-color: #3b82f6;
+}
+QPushButton#PrimaryBtn:disabled {
+    background-color: #1b2c4d;
+    color: #6f84ad;
+}
+QPushButton#DangerBtn {
+    background-color: #241418;
+    color: #fca5a5;
+    border: 1px solid #57232b;
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#DangerBtn:hover {
+    background-color: #361920;
+    border-color: #7f2d38;
+}
+QPushButton#DangerBtn:disabled {
+    color: #6e474d;
+    border-color: #2b1a1e;
+}
+QTreeWidget {
+    background-color: #0e1218;
+    color: #dce3ee;
+    border: 1px solid #212834;
+    border-radius: 10px;
+    padding: 8px 10px;
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 12.5px;
+    outline: none;
+}
+QTreeWidget::branch {
+    background: transparent;
+}
+QTreeWidget::item {
+    padding: 6px 8px;
+    margin: 1px 0px;
+    border-radius: 6px;
+}
+QTreeWidget::item:hover {
+    background-color: #161c26;
+}
+QTreeWidget::item:selected {
+    background-color: #1c273b;
+    color: #ffffff;
+}
+QTreeWidget::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid #3c475c;
+    background-color: #141922;
+}
+QTreeWidget::indicator:checked {
+    background-color: #2563eb;
+    border: 1px solid #3b82f6;
+}
+QScrollBar:vertical {
+    background-color: #0b0e14;
+    width: 16px;
+    margin: 4px 3px 4px 3px;
+    border: 1px solid #1f2736;
+    border-radius: 7px;
+}
+QScrollBar::handle:vertical {
+    background-color: #334155;
+    border-radius: 5px;
+    min-height: 36px;
+    margin: 2px;
+}
+QScrollBar::handle:vertical:hover {
+    background-color: #475569;
+}
+QScrollBar::handle:vertical:pressed {
+    background-color: #3b82f6;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    width: 0px;
+    height: 0px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+QProgressBar {
+    background-color: #161c26;
+    border: 1px solid #252e3d;
+    border-radius: 5px;
+    height: 9px;
+    text-align: center;
+}
+QProgressBar::chunk {
+    background-color: #3b82f6;
+    border-radius: 4px;
+}
+"""
+
+
+class CustomMergeWindow(QMainWindow):
+    def __init__(self, root_dir: Path):
+        super().__init__()
+        self.root_dir = root_dir
+        folder_label = root_dir.name if root_dir.name else "FILES"
+        self.default_filename = f"MERGED_{folder_label}.txt"
+        self._drag_pos: QPoint | None = None
+        self._syncing = False
+        self._file_items: list[tuple[QTreeWidgetItem, Path]] = []
+        self._worker: MergeWorker | None = None
+        self._side_open = False
+        self._preview_font_pt = 10
+        self.icon_provider = QFileIconProvider()
+
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.resize(1100, 800)
+        self.setMinimumSize(850, 600)
+        self.setStyleSheet(STYLESHEET)
+
+        self._build_ui()
+        self._populate_tree(scan_files(self.root_dir))
+        self._refresh_summary()
+
+    def _build_ui(self):
+        outer = QWidget(self)
+        self.setCentralWidget(outer)
+        outer_layout = QHBoxLayout(outer)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+        outer_layout.setSpacing(10)
+
+        shell = QFrame(outer)
+        shell.setObjectName("AppShell")
+        shell.setMinimumWidth(640)
+        outer_layout.addWidget(shell, stretch=3)
+
+        shell_layout = QVBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 16)
+        shell_layout.setSpacing(0)
+
+        top_bar = QFrame(shell)
+        top_bar.setObjectName("TopBar")
+        top_bar.setFixedHeight(48)
+        top_bar.mousePressEvent = self._on_top_press
+        top_bar.mouseMoveEvent = self._on_top_move
+
+        top_layout = QHBoxLayout(top_bar)
+        top_layout.setContentsMargins(18, 0, 12, 0)
+        top_layout.setSpacing(8)
+
+        title_lbl = QLabel("MERGE FILES TO TEXT")
+        title_lbl.setObjectName("TitleText")
+        top_layout.addWidget(title_lbl)
+
+        path_lbl = QLabel(str(self.root_dir))
+        path_lbl.setObjectName("SubPathText")
+        top_layout.addWidget(path_lbl, stretch=1)
+
+        btn_min = QPushButton("—")
+        btn_min.setObjectName("WinBtn")
+        btn_min.setFixedSize(30, 30)
+        btn_min.clicked.connect(self.showMinimized)
+        top_layout.addWidget(btn_min)
+
+        btn_top_close = QPushButton("✕")
+        btn_top_close.setObjectName("CloseWinBtn")
+        btn_top_close.setFixedSize(30, 30)
+        btn_top_close.clicked.connect(self.close)
+        top_layout.addWidget(btn_top_close)
+
+        shell_layout.addWidget(top_bar)
+
+        body = QVBoxLayout()
+        body.setContentsMargins(18, 14, 18, 0)
+        body.setSpacing(10)
+
+        toolbar = QHBoxLayout()
+        self.summary_lbl = QLabel("")
+        self.summary_lbl.setObjectName("SummaryText")
+        toolbar.addWidget(self.summary_lbl, stretch=1)
+
+        self.btn_select_all = QPushButton("Select All")
+        self.btn_select_all.setProperty("class", "PillBtn")
+        self.btn_select_all.clicked.connect(lambda: self._set_all_checked(True))
+        toolbar.addWidget(self.btn_select_all)
+
+        self.btn_clear_all = QPushButton("Clear All")
+        self.btn_clear_all.setProperty("class", "PillBtn")
+        self.btn_clear_all.clicked.connect(lambda: self._set_all_checked(False))
+        toolbar.addWidget(self.btn_clear_all)
+
+        body.addLayout(toolbar)
+
+        self.tree = QTreeWidget()
+        self.tree.setColumnCount(2)
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(22)
+        self.tree.setIconSize(QSize(18, 18))
+        self.checkbox_style = CheckmarkProxyStyle(self.tree.style())
+        self.tree.setStyle(self.checkbox_style)
+        self.tree.setUniformRowHeights(True)
+        self.tree.setItemDelegate(TreeArrowDelegate(self.tree, self.tree))
+        self.tree.itemChanged.connect(self._on_item_changed)
+        body.addWidget(self.tree, stretch=1)
+
+        self.status_lbl = QLabel("Uncheck any files or folders to exclude, then click Merge.")
+        self.status_lbl.setObjectName("StatusText")
+        body.addWidget(self.status_lbl)
+
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setRange(0, 1)
+        self.progress.setValue(0)
+        body.addWidget(self.progress)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(0, 4, 0, 0)
+        footer.setSpacing(8)
+
+        self.btn_uninstall = QPushButton("Uninstall Menu")
+        self.btn_uninstall.setObjectName("DangerBtn")
+        self.btn_uninstall.clicked.connect(self._on_uninstall)
+        footer.addWidget(self.btn_uninstall)
+
+        footer.addStretch(1)
+
+        name_lbl = QLabel("Name:")
+        name_lbl.setObjectName("FieldLabel")
+        footer.addWidget(name_lbl)
+
+        self.output_name_input = QLineEdit(self.default_filename)
+        self.output_name_input.setObjectName("OutputNameInput")
+        self.output_name_input.setPlaceholderText("Merged file name...")
+        self.output_name_input.setMinimumWidth(190)
+        self.output_name_input.setMaximumWidth(250)
+        self.output_name_input.textChanged.connect(lambda _: self._refresh_summary())
+        footer.addWidget(self.output_name_input)
+
+        self.btn_merge = QPushButton("Merge")
+        self.btn_merge.setObjectName("PrimaryBtn")
+        self.btn_merge.clicked.connect(self._on_merge)
+        footer.addWidget(self.btn_merge)
+
+        self.btn_close = QPushButton("Close")
+        self.btn_close.setProperty("class", "PillBtn")
+        self.btn_close.clicked.connect(self.close)
+        footer.addWidget(self.btn_close)
+
+        body.addLayout(footer)
+        shell_layout.addLayout(body)
+
+        self.side_panel = QFrame(outer)
+        self.side_panel.setObjectName("SidePanel")
+        self.side_panel.setMinimumWidth(340)
+        self.side_panel.hide()
+        outer_layout.addWidget(self.side_panel, stretch=2)
+
+        side_layout = QVBoxLayout(self.side_panel)
+        side_layout.setContentsMargins(0, 0, 0, 14)
+        side_layout.setSpacing(8)
+
+        side_top = QFrame(self.side_panel)
+        side_top.setObjectName("SideTopBar")
+        side_top.setFixedHeight(48)
+        side_top_layout = QHBoxLayout(side_top)
+        side_top_layout.setContentsMargins(14, 0, 12, 0)
+
+        side_title = QLabel("LIVE MERGE OUTPUT")
+        side_title.setObjectName("SideTitleText")
+        side_top_layout.addWidget(side_title)
+
+        side_top_layout.addStretch(1)
+
+        self.side_zoom_lbl = QLabel("10pt")
+        self.side_zoom_lbl.setObjectName("SideMetaText")
+        side_top_layout.addWidget(self.side_zoom_lbl)
+
+        side_layout.addWidget(side_top)
+
+        self.live_preview = QPlainTextEdit(self.side_panel)
+        self.live_preview.setObjectName("LivePreviewBox")
+        self.live_preview.setReadOnly(True)
+        self.live_preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self._apply_preview_font(10)
+        side_layout.addWidget(self.live_preview, stretch=1)
+
+    def _apply_preview_font(self, pt: int):
+        self._preview_font_pt = pt
+        font = QFont("Cascadia Mono", pt)
+        self.live_preview.setFont(font)
+        self.side_zoom_lbl.setText(f"{pt}pt")
+
+    def _auto_zoom_preview(self):
+        doc = self.live_preview.document()
+        viewport_h = max(120, self.live_preview.viewport().height() - 16)
+        target_pt = 10
+
+        for candidate_pt in range(10, 5, -1):
+            test_font = QFont("Cascadia Mono", candidate_pt)
+            doc.setDefaultFont(test_font)
+            doc.setTextWidth(max(100, self.live_preview.viewport().width() - 16))
+            if doc.size().height() <= viewport_h:
+                target_pt = candidate_pt
+                break
+            target_pt = candidate_pt
+
+        doc.setDefaultFont(QFont("Cascadia Mono", target_pt))
+        self._apply_preview_font(target_pt)
+
+    def _show_side_panel(self):
+        if not self._side_open:
+            self._side_open = True
+            self.resize(self.width() + 380, self.height())
+            self.side_panel.show()
+
+    def _set_controls_enabled(self, enabled: bool):
+        self.tree.setEnabled(enabled)
+        self.output_name_input.setEnabled(enabled)
+        self.btn_select_all.setEnabled(enabled)
+        self.btn_clear_all.setEnabled(enabled)
+        self.btn_uninstall.setEnabled(enabled)
+        self.btn_close.setEnabled(enabled)
+        if enabled:
+            self._refresh_summary()
+        else:
+            self.btn_merge.setEnabled(False)
+
+    def _resolve_output_path(self) -> Path:
+        raw = self.output_name_input.text().strip().strip('"')
+        if not raw:
+            raw = self.default_filename
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            candidate = self.root_dir / candidate
+        if candidate.suffix == "":
+            candidate = candidate.with_suffix(".txt")
+        return candidate
+
+    def _on_top_press(self, event):
+        if event.button() == Qt.LeftButton:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+
+    def _on_top_move(self, event):
+        if event.buttons() & Qt.LeftButton and self._drag_pos is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_pos)
+
+    def _populate_tree(self, files: list[Path]):
+        self._syncing = True
+        self.tree.clear()
+        self._file_items.clear()
+        folder_map: dict[str, QTreeWidgetItem] = {}
+
+        folder_font = QFont("Cascadia Mono", 12, QFont.Weight.Bold)
+        file_font = QFont("Cascadia Mono", 12, QFont.Weight.Normal)
+        meta_font = QFont("Segoe UI", 11)
+
+        for file_path in files:
+            rel_parts = file_path.relative_to(self.root_dir).parts
+            parent_item: QTreeWidgetItem | None = None
+            running_key = ""
+
+            for folder_part in rel_parts[:-1]:
+                if not folder_part.strip():
+                    continue
+                running_key = f"{running_key}/{folder_part}" if running_key else folder_part
+                if running_key not in folder_map:
+                    folder_item = QTreeWidgetItem([folder_part, ""])
+                    folder_item.setIcon(
+                        0, self.icon_provider.icon(QFileInfo(self.root_dir / running_key))
+                    )
+                    folder_item.setData(0, Qt.UserRole, "folder")
+                    if parent_item is None:
+                        self.tree.addTopLevelItem(folder_item)
+                    else:
+                        parent_item.addChild(folder_item)
+                    folder_item.setFlags(
+                        Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable
+                    )
+                    folder_item.setCheckState(0, Qt.Checked)
+                    folder_item.setFont(0, folder_font)
+                    folder_item.setForeground(0, QColor("#7dd3fc"))
+                    folder_item.setExpanded(True)
+                    folder_map[running_key] = folder_item
+                parent_item = folder_map[running_key]
+
+            try:
+                kb = max(1, round(file_path.stat().st_size / 1024))
+            except OSError:
+                kb = 1
+
+            file_item = QTreeWidgetItem([rel_parts[-1], f"{kb} KB"])
+            file_item.setIcon(0, self.icon_provider.icon(QFileInfo(str(file_path))))
+            file_item.setData(0, Qt.UserRole, "file")
+            if parent_item is None:
+                self.tree.addTopLevelItem(file_item)
+            else:
+                parent_item.addChild(file_item)
+
+            file_item.setFlags(
+                Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable
+            )
+            file_item.setCheckState(0, Qt.Checked)
+            file_item.setFont(0, file_font)
+            file_item.setForeground(0, QColor("#e6edf7"))
+            file_item.setFont(1, meta_font)
+            file_item.setForeground(1, QColor("#6b778d"))
+            file_item.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
+            self._file_items.append((file_item, file_path))
+
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(0, header.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, header.ResizeMode.ResizeToContents)
+        self._syncing = False
+
+    def _set_children_state(self, item: QTreeWidgetItem, state: Qt.CheckState):
+        for i in range(item.childCount()):
+            child = item.child(i)
+            child.setCheckState(0, state)
+            self._set_children_state(child, state)
+
+    def _sync_ancestors(self, item: QTreeWidgetItem):
+        parent = item.parent()
+        if parent is None:
+            return
+        any_checked = any(
+            parent.child(i).checkState(0) == Qt.Checked
+            for i in range(parent.childCount())
+        )
+        new_state = Qt.Checked if any_checked else Qt.Unchecked
+        if parent.checkState(0) != new_state:
+            parent.setCheckState(0, new_state)
+        self._sync_ancestors(parent)
+
+    def _apply_row_dimming(self, item: QTreeWidgetItem):
+        is_checked = item.checkState(0) == Qt.Checked
+        is_folder = item.data(0, Qt.UserRole) == "folder"
+        if is_folder:
+            item.setForeground(0, QColor("#7dd3fc" if is_checked else "#4b5e75"))
+        else:
+            item.setForeground(0, QColor("#e6edf7" if is_checked else "#5d6778"))
+            item.setForeground(1, QColor("#6b778d" if is_checked else "#434b59"))
+        for i in range(item.childCount()):
+            self._apply_row_dimming(item.child(i))
+
+    def _on_item_changed(self, item: QTreeWidgetItem, column: int):
+        if self._syncing or column != 0:
+            return
+        self._syncing = True
+        try:
+            self._set_children_state(item, item.checkState(0))
+            self._sync_ancestors(item)
+            for i in range(self.tree.topLevelItemCount()):
+                self._apply_row_dimming(self.tree.topLevelItem(i))
+            self._refresh_summary()
+        finally:
+            self._syncing = False
+
+    def _set_all_checked(self, checked: bool):
+        self._syncing = True
+        try:
+            state = Qt.Checked if checked else Qt.Unchecked
+            for i in range(self.tree.topLevelItemCount()):
+                top = self.tree.topLevelItem(i)
+                top.setCheckState(0, state)
+                self._set_children_state(top, state)
+                self._apply_row_dimming(top)
+            self._refresh_summary()
+        finally:
+            self._syncing = False
+
+    def _refresh_summary(self):
+        selected = sum(
+            1 for item, _ in self._file_items if item.checkState(0) == Qt.Checked
+        )
+        total = len(self._file_items)
+        out_name = self._resolve_output_path().name
+        self.summary_lbl.setText(
+            f"{selected} of {total} file(s) selected  •  {out_name}"
+        )
+        self.btn_merge.setEnabled(selected > 0)
+
+    def _on_uninstall(self):
+        unregister_context_menu()
+        self.status_lbl.setText("Removed 'Merge Files to Text' from Windows right-click menu.")
+        self.btn_uninstall.setEnabled(False)
+
+    def _on_merge(self):
+        selected_paths = [
+            path for item, path in self._file_items if item.checkState(0) == Qt.Checked
+        ]
+        if not selected_paths:
+            self.status_lbl.setText("Select at least one file to merge.")
+            return
+
+        merged_path = self._resolve_output_path()
+        self._set_controls_enabled(False)
+        self._show_side_panel()
+        self.live_preview.clear()
+        self._apply_preview_font(10)
+
+        self.progress.setRange(0, len(selected_paths))
+        self.progress.setValue(0)
+
+        self._worker = MergeWorker(self.root_dir, merged_path, selected_paths)
+        self._worker.progress_changed.connect(self._on_progress)
+        self._worker.chunk_generated.connect(self._on_chunk_generated)
+        self._worker.finished_merge.connect(self._on_finished)
+        self._worker.failed_merge.connect(self._on_failed)
+        self._worker.start()
+
+    def _on_chunk_generated(self, text_chunk: str):
+        self.live_preview.moveCursor(self.live_preview.textCursor().MoveOperation.End)
+        self.live_preview.insertPlainText(text_chunk)
+        self._auto_zoom_preview()
+
+    def _on_progress(self, current: int, total: int, rel_path: str):
+        self.progress.setValue(current)
+        self.status_lbl.setText(f"Merging ({current}/{total}): {rel_path}")
+
+    def _on_finished(self, count: int, out_file: str):
+        self.progress.setValue(self.progress.maximum())
+        self.status_lbl.setText(f"Done — merged {count} file(s) into {out_file}")
+        self._auto_zoom_preview()
+        self._set_controls_enabled(True)
+
+    def _on_failed(self, err_msg: str):
+        self.status_lbl.setText(f"Error: {err_msg}")
+        self._set_controls_enabled(True)
+
+
+def main():
+    args = sys.argv[1:]
+    if "--register" in args:
+        register_context_menu()
+        print("Registered 'Merge Files to Text' right-click menu.")
+        return
+
+    raw_target = ""
+    if "--target" in args:
+        idx = args.index("--target")
+        if idx + 1 < len(args):
+            raw_target = args[idx + 1]
+
+    app = QApplication(sys.argv)
+    app.setFont(QFont("Segoe UI", 10))
+    win = CustomMergeWindow(resolve_target_dir(raw_target))
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
