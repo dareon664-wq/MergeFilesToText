@@ -2,12 +2,12 @@
 [Setup]
 AppId=MergeFilesToText
 AppName={#AppName}
-AppVersion=1.0.1
+AppVersion=1.0.2
 DefaultDirName={localappdata}\Programs\MergeFilesToText
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=release
-OutputBaseFilename=install-engine
+OutputBaseFilename=MergeFilesToText-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -15,7 +15,7 @@ UninstallDisplayIcon={app}\MergeFilesToText.exe
 CloseApplications=yes
 RestartApplications=no
 DisableStartupPrompt=yes
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
 [Files]
 Source: "dist\MergeFilesToText\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 [Registry]
